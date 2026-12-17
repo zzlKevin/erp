@@ -67,6 +67,7 @@
 - **锁表族**：BIL_LOCK/BIL_LOCK1/BIL_LOCK_LG、LOCK_TBL/LOCK_TBL1/LOCK_DL、PRDT1_LOCK、wh_lock、TF_LOCK、TF_CLOCK/MF_CLOCK/YG_CLOCK、MAIL_BLOCK、TB_POS_TBLOCK；配套 SP_ReadLock_ID/SP_ReadTF_LOCK/SP_WriteBil_Lock1/SP_WritePrdt1_Lock/SP_LOCK_ESCALATION → **直接 UPDATE prdt1/tf_pos 等可能绕过程序锁，批量改数前评估**
 - **BOM 展开族**：SP_LOCATEBOM_NO 及 _OL/_GRPD/_SO/_BOM/_GRPD_BOM/_GRPD_SO（查 BOM 用现成 SP，别手写递归）
 - 其他：sp_browser_paging_nolock（分页）、ufnGetLocalDate/_Sun（本地日期）
+- **日志/审计表**：TRIGGER_LOG（mo_a12 每次触发写 START/END，含操作人，可用于排查"特性何时被算过"）；tf_bom_wh103_audit（BOM 仓改 103 审计）
 
 ## 6. 触发器地图（2026-12 全库实查：21 个，启用 12 个）
 - **TF_MP1**：A1_12（启用，AFTER INSERT/UPDATE/DELETE）——只给 **prd_mark 为空** 的行补值、不覆盖：
@@ -74,9 +75,14 @@
   ② SO_NO 含 'JH' 的行：从 TF_JH 取父货品特性；NUMBER 尾缀 '_001' 为父行、其余为子行
   ③ DELETE 无处理逻辑；A1（禁用）
 - **TF_TW**：tw_a12（启用）：S1S25_2(MF_TW.MRP_NO, MF_TW.PRD_MARK, TF_TW.PRD_NO)；条件 u_mark='F'或空 且 close_id='F'
-- **TF_MO**：mo_a12（启用，源码待收）；mo_a1/mo_a1_1（禁用）
-- **TF_BOM**：trg_tf_bom_wh103（启用，源码待收，名称疑为自动填 BOM 仓库 103）
-- **TF_QTS**：a2（启用，源码待收）
+- **TF_MO**：mo_a12（启用）——制令单料行特性当场计算（不是复制MP1）：
+  ① 生效门槛：**INSERTED 恰好 1 行**（@i_have=1）且 mf_mo_z.mark_y<>'T'；TRIGGER_NESTLEVEL>1 退出；多行批量操作**整体跳过→特性留空**
+  ② 父特性来源：MF_MO.BIL_NO=TF_RM.RM_NO → TF_RM.BIL_NO=TF_MP1.MP_NO(EST_ITM关联) → TF_MP1 中 NUMBER LIKE '%_001' 的父行(DPRD_NO/PPRD_MARK)
+  ③ 计算：S1S25_2(父货品,父特性,本行货品)；**结果为空 → fn_find_pmark_value_DEFAULT 兜底**（★MRP 链 A1_12 无此兜底 → 两链不一致的根源）
+  ④ 每次触发写 TRIGGER_LOG 两行(START/END)，可查 `select * from TRIGGER_LOG order by 1 desc`
+  ⑤ mo_a1/mo_a1_1（禁用）
+- **TF_BOM**：trg_tf_bom_wh103（启用）——**纯审计不改数据**：prd_no LIKE '%B%' 且仓库被改为 '103'(扶手脚成品仓) 时，记录 old/new 仓、登录名/主机/IP/原始SQL 到 tf_bom_wh103_audit（说明有人追查过 BOM 默认发料仓=103 的问题；审计失败不回滚）
+- **TF_QTS**：a2（启用）——prd_no LIKE '%PU%' 的行自动编号：取该货品 MAX(prd_mark)+1 补零2位。⚠️疑点：多行插入时 @prd_no 取值不定；UPDATE 覆盖该货品**全部行**而非仅插入行
 - **MF_POS_Z**：MF_POS_CU_NO3（启用）；**MF_PSS**：trg_UpdateQrbz2（启用）/trg_UpdateQrbz（禁用）；**TF_PSS**：trg_UpdateQrbz1（禁用）
 - **CUST**：SaveCust、TR_CUST_DEL_SYNC_SPC_PSWD（启用）；SaveCust22_禁用
 - **PRDT_PIC / SALM / SH_DJ**：TR_*_Pic_Mobile（启用，移动端图片）
@@ -124,6 +130,8 @@
 12. like '%B%' 任意位置匹配会误伤中间含B/C的成品，建议改前缀判断
 13. **A1_12 只在"父行 mrp_no 为空"时才算子行特性，且只填空不覆盖** → 多阶 MRP 的子行天然可能留空并沿 MP1→MP2→POS 传播（待验证规模）；TF_MP2/MP3 无触发器兜底
 14. 业务表有锁表族（§5.1），批量 UPDATE prdt1/tf_pos 等前评估程序锁
+15. **mo_a12 只在 INSERTED=1 行时生效** → 批量过账/批量改制的制令单料行特性不会被维护；订单仓报表"领用"列关联 #t2 时注意 prd_mark 可能为空
+16. **两条链兜底不一致**：制令单链(mo_a12)算不出→DEFAULT兜底；MRP链(A1_12)算不出→留空并沿 MP1→MP2→POS 传播。这是"采购单特性空、托工单特性有值"现象的完整解释（手工改值是表面原因）
 
 ## 11. 提问模板
 目标 + 引用章节号（如"特性见§4、函数见§5"）+ 相关行现场数据/报错原文 + 约束（能否改触发器/动历史数据）
@@ -131,3 +139,4 @@
 ## 12. 变更记录
 - v1.3：MY_WH 校正仓库角色；撤销"脏仓库码"结论；'' 从订单仓清单删除
 - v1.4：A1_12 源码入库（父行 mrp_no 须为空）；fn_get_dsc 源码确认；全库触发器地图；锁表/SP 对象；负库存与 os_id 分布
+- v1.5：mo_a12/a2/trg_tf_bom_wh103 源码入库；发现制令单链有 DEFAULT 兜底而 MRP 链没有（两链不一致根源）；mo_a12 单行门槛；TRIGGER_LOG/tf_bom_wh103_audit 日志表
