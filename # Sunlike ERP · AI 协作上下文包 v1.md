@@ -1,4 +1,4 @@
-# Sunlike ERP · AI 协作上下文包 v1.4
+# Sunlike ERP · AI 协作上下文包 v1.7
 > 环境：天心 Sunlike2004 ERP / SQL Server / 库 DB_003。
 > 回答前先读完；与现场数据冲突时以现场为准，但必须指出冲突点。
 
@@ -21,6 +21,7 @@
 | 中类/厂牌 | INDX / MARK | IDX_NO+NAME（中类，PRDT.IDX1 关联）；MARK_NO（厂牌，PRDT.MRK） |
 | 条码 | PRDT_BARCODE | 按 货品+特性 取 BAR_CODE，无则用 PRDT.BAR_CODE |
 | 待分析订单 | TF_MP0 | MRP 分析前订单暂存：SO_ID/SO_NO/EST_ITM/PRD_NO/PRD_MARK/QTY/EST_DD |
+| **官方数据字典** | **SunSystem..DICT_TAB / DICT_FLD** | 表名→中文名；表名.字段→中文名/类型/长度/主键。**表名带 .DB 后缀**（如 'MF_MO.DB'）。查字段：`SELECT FLD_NAME,NOTE,FLD_TYPE,FLD_LEN,ISPK FROM SunSystem..DICT_FLD WHERE TAB_NAME='MF_MO.DB' ORDER BY FLD_NO`；查表：`SELECT TAB_NAME,TAB_TITLE FROM SunSystem..DICT_TAB WHERE TAB_TITLE LIKE '%制令%'`；按中文名反查表/字段：`WHERE NOTE LIKE '%已领%'`。注意：字典标注未必等于实际使用（§10.20）
 | 单据表头通用 | MF_PSS/MF_ML/MF_IJ | 表头均含 USR/CHK_MAN/CANCEL_ID/CLS_DATE/DEP/SAL_NO/CUS_NO/BIL_TYPE；MF_ML 另有 MO_NO=来源制令单、MM_NO+MM_ITM=缴库单关联、WH_MTL；MF_PSS 的 OS_ID/OS_NO=原单(退回类单据指回原单) |
 
 ### 2.1 单据ID对照表（★多单据共用一表，查询/统计必须带单据ID过滤）
@@ -163,14 +164,20 @@
 17. **一表多单据**（§2.1）：MF_IJ 8种、MF_ML 6种、MF_PSS 5种共用一表；且各表单据ID字段名不同（OS_ID/PS_ID/MLID/IJ_ID），**BIL_ID/BIL_NO=转入单**而非本单ID——统计不带单据ID过滤或用错字段=把进货和销货、领料和退料混算
 18. 现存量=PRDT1(已审核)+SH_PRDT1(未审核)；现存量查询硬编码仓库清单含 WH='' 和名为'IsNull'的字符串仓库（历史脏数据），做库存口径先决定是否排除
 19. SPC_PSWD.spc_id 是逗号串：匹配用 CHARINDEX(','+值+',', ','+spc_id+',')；按业务员/仓库出报表必须先过 FASEA1_SAL / FASECB_WH_SEL 权限
-20. **数据字典标注未必等于实际使用**：TF_MP1.NUMBER 标"母编号"但业务未用（母件信息实际在 ID_NO）；字段含义以现场数据为准，字典只作参考
+20. **数据字典标注未必等于实际使用**：TF_MP1.NUMBER 标"母编号"但业务未用（母件信息实际在 ID_NO）；字段含义以现场数据为准，字典（SunSystem..DICT_FLD）只作参考
 21. 单据特性为空不一定是计算失败：系统开关 CboCboBill_Prdt（单据的货品特征必须输入）关闭时允许空特性保存；排查特性空值先确认此开关状态
+22. **Prdt1 中存在大量 qty=0 的行**：判断"某特性组合有没有库存"必须看数量（`HAVING SUM(qty)<>0` 或 `ISNULL(qty,0)<>0`），**不能用行是否存在（prd_mark IS NOT NULL）判断**；需要按窗口合计过滤时须再包一层 SELECT
 
 ## 11. 提问模板
 目标 + 引用章节号（如"特性见§4、函数见§5"）+ 相关行现场数据/报错原文 + 约束（能否改触发器/动历史数据）
+
+## 13. 已验证可用的工具脚本（完整SQL见仓库 snippets/ 目录）
+- **重复特性编码排查**：同一货品同一档案下描述重复→列出所有重复编码→按清单位置切片匹配 Prdt1 完整组合→显示各编码库存及换码目标组合。关键点：段位置=(段序-1)*2+1 取2位；"有库存"用 `HAVING SUM(qty)<>0`（§10.22）；保留码与删除码需人工决定
+- 字段中文名查询：SunSystem..DICT_FLD（见 §2 表字典最后一行，含查询模板）
 
 ## 12. 变更记录
 - v1.3：MY_WH 校正仓库角色；撤销"脏仓库码"结论；'' 从订单仓清单删除
 - v1.4：A1_12 源码入库（父行 mrp_no 须为空）；fn_get_dsc 源码确认；全库触发器地图；锁表/SP 对象；负库存与 os_id 分布
 - v1.5：mo_a12/a2/trg_tf_bom_wh103 源码入库；发现制令单链有 DEFAULT 兜底而 MRP 链没有（两链不一致根源）；mo_a12 单行门槛；TRIGGER_LOG/tf_bom_wh103_audit 日志表
 - v1.6：单据ID对照表(§2.1：OS_ID/PS_ID/MLID/IJ_ID 各表不同，BIL_ID=转入单)；字典修正(§2.2：TF_MP1.NUMBER 非"母编号"、母件信息在 ID_NO；TF_MP2.MRP_NOS=母件货品)；权限要点(§2.3)；SH_PRDT1/SPC_PSWD/CUST/INDX/MARK/PRDT_BARCODE/TF_MP0 入库；ufn_GetMatchedE1Value；PRDT.KND；现存量口径；**触发器修改议题搁置**
+- v1.7：**SunSystem..DICT_TAB/DICT_FLD 官方数据字典**入库(§2，表名带.DB后缀，含查询模板)；Prdt1 qty=0 行→"有库存"须看数量(§10.22)；§13 工具脚本索引
