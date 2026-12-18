@@ -4,7 +4,7 @@
 
 ## 1. 表命名规则（全系统通用）
 - `MF_xx`=单据表头，`TF_xx`=单据明细；单号 `xx_NO`，单据身份 `xx_ID`，明细行号 `ITM`
-- `PRDT`=存货档案（mob_id/idx1/use_prdmark），`PRDT1`=库存表（wh+prd_mark+qty）
+- `PRDT`=存货档案（mob_id/idx1/use_prdmark；**KND 货品大类：1商品 2制成品 3半成品 4原料 5物料 6下脚品 7包装物 A人工 B费用 C外包**），`PRDT1`=库存表（wh+prd_mark+qty）
 
 ## 2. 核心表字典
 | 业务 | 表 | 关键点 |
@@ -15,6 +15,33 @@
 | 托工单 | MF_TW/TF_TW(+MF_TW_Z.u_mark) | **mf_tw.mrp_no=父货品编码**（不是单号）；prd_mark=表头特性 |
 | MRP | TF_MP1(需求)→TF_MP2(采购建议)→TF_MP3(自制/托工建议) | 转单只**复制**MP1特性不计算；MP2行内自带父货品信息 |
 | 仓库主档 | MY_WH | WH=仓库编码（**字符串层级码**，子仓用小数点：101.01/8.05/106.01，比较前 trim）；NAME；**UP_WH=上级仓**；STOP_DD=停用日期（**不拦截**）；DEP=部门。属性列实查：ISIOWH/ISYL 全为 F（含义待查字典）；CHK_WH='T' 仅 106.01 虚拟仓（疑=虚仓标志）；ATTRIB 106/106.01/108='1'、8='3' |
+| 未审核库存 | SH_PRDT1 | 未审核商品分仓库（WH+PRD_NO+PRD_MARK+BAT_NO）；现存量口径 QTY_UNSH=QTY−QTY_OUT，另有 QTY_MIN/ON_WAY/ON_PRC/ON_RSV/ON_ODR/LRN/BRW 等 *_UNSH 系列 |
+| 权限资料 | SPC_PSWD | USR+CTRL_ID+SPC_ID(**逗号串**)+REM；按 CTRL_ID 区分权限类别（常用项见 §2.3，完整清单400+项已导出） |
+| 客户档案 | CUST | CUS_NO；**SAL=负责业务员代号**；NAME |
+| 中类/厂牌 | INDX / MARK | IDX_NO+NAME（中类，PRDT.IDX1 关联）；MARK_NO（厂牌，PRDT.MRK） |
+| 条码 | PRDT_BARCODE | 按 货品+特性 取 BAR_CODE，无则用 PRDT.BAR_CODE |
+| 待分析订单 | TF_MP0 | MRP 分析前订单暂存：SO_ID/SO_NO/EST_ITM/PRD_NO/PRD_MARK/QTY/EST_DD |
+| 单据表头通用 | MF_PSS/MF_ML/MF_IJ | 表头均含 USR/CHK_MAN/CANCEL_ID/CLS_DATE/DEP/SAL_NO/CUS_NO/BIL_TYPE；MF_ML 另有 MO_NO=来源制令单、MM_NO+MM_ITM=缴库单关联、WH_MTL；MF_PSS 的 OS_ID/OS_NO=原单(退回类单据指回原单) |
+
+### 2.1 单据ID对照表（★多单据共用一表，查询/统计必须带单据ID过滤）
+- 各表"本单据ID"字段名**互不相同**：MF_POS→**OS_ID**(PO采购/SO受订/SR受订退回)；MF_PSS→**PS_ID**(PC进货/PB进货退回/PD进货折让/SA销货/SB销货退回)；MF_ML→**MLID**(ML生产领料/M2生产退料/M3生产补料/M4托工领料/M5托工退料/M6托工补料)；MF_IJ→**IJ_ID**(IJ库存调整/XA生产领料调整/XB非生产领料/XC成品缴库调整/XD生产退料调整/XE非生产退料/XF报废入废品仓/XJ库存报废)；MF_SQD→WS报废申请/SW非生产领料申请/WX非生产退料申请；MF_CK→CK出库/KB出库退回
+- ⚠️ **这些表里的 BIL_ID/BIL_NO = 转入单的ID/号**（转单来源），不是本单据ID——用它过滤单据类型会把数据全部滤错
+- 一对一：MO 制令单→MF_MO｜TW 托外加工→MF_TW｜TB 托工缴回→MF_TB｜TC 托工退回→MF_TC｜DT 托工折让→MF_TD｜MM 成品缴库→MF_MM0｜SQ 请购→MF_SQ｜IC 库存调拨→MF_IC｜MC 原料调拨→MF_MC｜NL 挪料→MF_NL｜PI 盘点→MF_PT｜QV 初盘→MF_CP｜QC 报价→MF_QTS(触发器a2在此)｜MB BOM组合生产→MF_MB｜BX 报销→MF_BX｜ER/EP 其它收入/支出→MF_EXP｜CN 收款申请→TF_MONML(唯一TF_表头，特例)
+
+### 2.2 数据字典关键点（官方字典已导出10张表：MF_MO/MF_MP/MF_POS/TF_MO/TF_MP0~3/TF_POS，格式=表名,序号,字段名,中文名,类型,长度,主键）
+- TF_MO：QTY_RSV 应发量 / QTY 已领数量 / QTY_UNSH 未审核已领 / TW_ID 托外否 / ID_NO 配方号
+- TF_MP1：MRP_NO 成品代号(最阶成品) / **ID_NO=母件货品->特性**（组件行才有，如 121B026001->01，识别父件用这个） / LLC 低阶码 / PO_YES 采购或自制 / OS_ITM 受订单项次；**NUMBER 字典标"母编号"与实际不符、业务未按此使用**（值形如 0001_011，勿当母编号用）
+- TF_MP2：MRP_NOS 母件货品 / PO_ID 转单标志 / QTY_PO 已下单量 / QTY_AD 建议量
+- TF_MP3：MO_NO 制令单号 / TW_ID 托外否 / BOM_NO 母配方 / QTY_MO 已下单量
+- TF_POS：MRP_NOS 母件货品 / ID_NO 母件配方 / BIL_ID 转入单ID / OTH_NO 其它转入单 / QTY_RK 出入库累积 / QTY_PS 已交数量
+- MF_POS：CUS_NO 客户/厂商(采购单里=供应商) / PO_SO_NO 原受订单号 / CLS_ID 结案标志
+
+### 2.3 权限控制要点（SPC_PSWD.CTRL_ID 常用项，做报表/改数据前先过权限）
+- 报表/自定义SQL：ChkUseDMLSQL(自定义报表是否允许UPDATE语句)、SQLEDIT、RptSelfDefSQL(报表自定义栏位SQL)、KCREPORTNOTCHK/UNKCREPORTNOTCHK(库存/非库存报表不受权限控制)
+- 特性：PRDMARK_CHK 管制特征权限、**CboCboBill_Prdt 单据的货品特征必须输入**（系统开关：关闭时单据允许空特性）、BtnChk_Mark 特征模版货品必须输入特性
+- 数据范围：FASECB_WH_SEL 可查询的仓库、FASEA1_SAL 分管责任业务、FASEA_CUST 客户厂商代号选择、FASECA_SAL_WH 仓管人员、FASECA_SAL_CG 采购人员、FASEA1_AREA_NO 分管区域、FASECA_IDX1 中类设置
+- MRP 转单：MRPAB_POGenNo 采购建议转单 / MRPAB_MOGenNo 制令建议转单 / MRPAB_TWGenNo 托工建议转单
+- 单据/审核：CHK_BIL_MO/SA/PC/BX 单据类别权限、ChkSHStocks 审核时检测库存、ISOVERSH_SO 受订单越级审核、ChkSpanMonth 跨月审核管制
 
 ## 3. 单据状态口径（全系统通用）
 - 已审核=`isnull(ltrim(rtrim(chk_man)),'')<>''`；已作废=cancel_id非空；已结案=close_id='T'
@@ -55,6 +82,7 @@
 | fn_find_pmark_value_DEFAULT | FN | (货品) | 全默认特性=各段字典最小值拼接 | 三层字典会产生多行、靠 substring(段数×2) 截断，**结果可能不稳定，用前抽验** |
 | fn_find_pmark_dsc_t | FN | (mob_id,值串,idx1,货品,控制串) | 值串→描述（报表规格/描述列） | 按 PMARK.SIZE 逐段切；三层描述**字符串直接相加**（同值多层登记→文字重复）；段名须出现在控制串(如'T1;S1;')才输出，组合档案需控制串含'S1S2;' |
 | fn_get_dsc | FN | (货品,fldname,value) | 单段值→描述 | 源码确认：三层 UNION ALL → JOIN PRDT(货品/中类/全局均可命中) → TOP 1 **无 ORDER BY** → 不保证层级优先级，同值多层登记结果不确定；值比较前 trim |
+| ufn_GetMatchedE1Value | FN | (主件货品,主件特性,子件货品,主件mob_id,子件目标分段) | 按分段返回子件特性值（2026-01 新增） | 规则A同分段同描述＞B跨分段描述匹配(忽略'(标配)')＞C跨分段首字母+描述(提示"特性分段错误")；内置 debug_info 可看中间步骤，排查"值错误继承"比黑盒函数直观 |
 | SP_GetPrdMarkDSC | SP | @FLAG, @FLDNAME, @VALUE, @PRD_NO, @DSC输出 | 分层取描述 | 1=DSC1按货品；2=DSC2按中类；3=DSC3(空表未用)；9/10=取PRD_MARK.REM档案名(10带END_DD有效期)；else=全局DSC |
 | zzl_fn_parse_pmark_value | FN | (父货品,清单,值串,目标档案) | 按档案名取2位值 | 目标为组合档案的子档案时**直接返回空**（最新需求：子档案不单独取值） |
 | zzl_fn_parse_pmark_dsc | FN | 同上 | 按档案名取描述 | 组合档案返回完整'+'描述；子档案按左右位置拆'+'（无'+'时左位=整段、右位=空）；值或描述空→返回空 |
@@ -132,6 +160,11 @@
 14. 业务表有锁表族（§5.1），批量 UPDATE prdt1/tf_pos 等前评估程序锁
 15. **mo_a12 只在 INSERTED=1 行时生效** → 批量过账/批量改制的制令单料行特性不会被维护；订单仓报表"领用"列关联 #t2 时注意 prd_mark 可能为空
 16. **两条链兜底不一致**：制令单链(mo_a12)算不出→DEFAULT兜底；MRP链(A1_12)算不出→留空并沿 MP1→MP2→POS 传播。这是"采购单特性空、托工单特性有值"现象的完整解释（手工改值是表面原因）
+17. **一表多单据**（§2.1）：MF_IJ 8种、MF_ML 6种、MF_PSS 5种共用一表；且各表单据ID字段名不同（OS_ID/PS_ID/MLID/IJ_ID），**BIL_ID/BIL_NO=转入单**而非本单ID——统计不带单据ID过滤或用错字段=把进货和销货、领料和退料混算
+18. 现存量=PRDT1(已审核)+SH_PRDT1(未审核)；现存量查询硬编码仓库清单含 WH='' 和名为'IsNull'的字符串仓库（历史脏数据），做库存口径先决定是否排除
+19. SPC_PSWD.spc_id 是逗号串：匹配用 CHARINDEX(','+值+',', ','+spc_id+',')；按业务员/仓库出报表必须先过 FASEA1_SAL / FASECB_WH_SEL 权限
+20. **数据字典标注未必等于实际使用**：TF_MP1.NUMBER 标"母编号"但业务未用（母件信息实际在 ID_NO）；字段含义以现场数据为准，字典只作参考
+21. 单据特性为空不一定是计算失败：系统开关 CboCboBill_Prdt（单据的货品特征必须输入）关闭时允许空特性保存；排查特性空值先确认此开关状态
 
 ## 11. 提问模板
 目标 + 引用章节号（如"特性见§4、函数见§5"）+ 相关行现场数据/报错原文 + 约束（能否改触发器/动历史数据）
@@ -140,3 +173,4 @@
 - v1.3：MY_WH 校正仓库角色；撤销"脏仓库码"结论；'' 从订单仓清单删除
 - v1.4：A1_12 源码入库（父行 mrp_no 须为空）；fn_get_dsc 源码确认；全库触发器地图；锁表/SP 对象；负库存与 os_id 分布
 - v1.5：mo_a12/a2/trg_tf_bom_wh103 源码入库；发现制令单链有 DEFAULT 兜底而 MRP 链没有（两链不一致根源）；mo_a12 单行门槛；TRIGGER_LOG/tf_bom_wh103_audit 日志表
+- v1.6：单据ID对照表(§2.1：OS_ID/PS_ID/MLID/IJ_ID 各表不同，BIL_ID=转入单)；字典修正(§2.2：TF_MP1.NUMBER 非"母编号"、母件信息在 ID_NO；TF_MP2.MRP_NOS=母件货品)；权限要点(§2.3)；SH_PRDT1/SPC_PSWD/CUST/INDX/MARK/PRDT_BARCODE/TF_MP0 入库；ufn_GetMatchedE1Value；PRDT.KND；现存量口径；**触发器修改议题搁置**
