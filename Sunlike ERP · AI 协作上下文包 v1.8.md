@@ -1,4 +1,4 @@
-# Sunlike ERP · AI 协作上下文包 v1.7
+# Sunlike ERP · AI 协作上下文包 v1.8
 > 环境：天心 Sunlike2004 ERP / SQL Server / 库 DB_003。
 > 回答前先读完；与现场数据冲突时以现场为准，但必须指出冲突点。
 
