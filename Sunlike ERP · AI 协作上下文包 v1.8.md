@@ -47,6 +47,12 @@
 - MRP 转单：MRPAB_POGenNo 采购建议转单 / MRPAB_MOGenNo 制令建议转单 / MRPAB_TWGenNo 托工建议转单
 - 单据/审核：CHK_BIL_MO/SA/PC/BX 单据类别权限、ChkSHStocks 审核时检测库存、ISOVERSH_SO 受订单越级审核、ChkSpanMonth 跨月审核管制
 
+<!-- patch:v1.9:sec2 -->
+| 单别实查（DB_003） | MF_PSS.PS_ID | 2026-12 实查分组共 6 种：PB、PC、PD、SA、SB、SD；SA=销货单（未结案报表在用），其余单别含义待确认；PC 样例：cu_so_no='SO250424015（OSJ2502018V）WW/2025-27'、cu_so_mc='出口-26025'、QRDZ='T'（出口业务） |
+| 业务员主档 | SALM | SAL_NO（键）/NAME=业务名称；MF_PSS.SAL_NO 关联此键（销货单报表"业务名称"来源） |
+| 销货单头补充表 | MF_PSS_Z | CU_SO_NO=任务单号（用户口径）；按 PS_NO 关联 MF_PSS（是否另有 PS_ID 待现场确认，若有则 join 加 PS_ID 防串单） |
+| 销货单 OS_NO 口径 | MF_PSS / TF_PSS | ★已验证(2026-12-24 数据核对)：主表 a.OS_NO=出库单号、子表 b.OS_NO=受订单号 |
+
 ## 3. 单据状态口径（全系统通用）
 - 已审核=`isnull(ltrim(rtrim(chk_man)),'')<>''`；已作废=cancel_id非空；已结案=close_id='T'
 - **审核后才影响库存/回写数量**
@@ -106,6 +112,9 @@
 - 其他：sp_browser_paging_nolock（分页）、ufnGetLocalDate/_Sun（本地日期）
 - **日志/审计表**：TRIGGER_LOG（mo_a12 每次触发写 START/END，含操作人，可用于排查"特性何时被算过"）；tf_bom_wh103_audit（BOM 仓改 103 审计）
 
+<!-- patch:v1.9:sec5 -->
+| dbo.GetPrdtMarkDSC | FN（标量，逐行） | (@prd_no varchar(255), @prd_mark varchar(255)) → nvarchar(1024) | 特性值串→特性描述，形如 `/红/XL`（段间"/"分隔、首字符即"/"） | ★源码已读(DB_003, 2026-12-24)：PRDT.MOB_ID 取特性模板 → PRD_MARK 表按 mob_id 取";"分隔字段模板 → 逐段按 PMARK.SIZE **定长**截取 @prd_mark → 在 PMARK_DSC ∪ PMARK_DSC1 ∪ PMARK_DSC2 按 fldname+value+prd_no+idx1 查描述拼接；依赖 dbo.GetSplitOfIndex；@prd_mark 为 NULL/空时循环不执行、返回 ''（安全）；详见 §10.34~36 |
+
 ## 6. 触发器地图（2026-12 全库实查：21 个，启用 12 个）
 - **TF_MP1**：A1_12（启用，AFTER INSERT/UPDATE/DELETE）——只给 **prd_mark 为空** 的行补值、不覆盖：
   ① 普通需求行：子行 a(mrp_no 非空) 经 mp_no+os_itm+so_no 找父行 b，要求 **b.mrp_no 为空** 且子货品 USE_PRDMARK='T' → S1S25_2(b.prd_no,b.prd_mark,a.prd_no)。⚠️ 多阶展开时父行自己也有 mrp_no → 不成立 → 子行留空（待验证）
@@ -150,6 +159,14 @@
 - 临时表 #d/#t/#s 三层；**开头+结尾双清理**（同会话不自动销毁）
 - FOR XML PATH+STUFF 拼清单；中文列别名
 
+<!-- patch:v1.9:sec9.1 -->
+### 9.1 中文列名规范 ★（2026-12 销货单全字段报表实锤）
+- **格式固定 `[中文名-表名.字段英文名]`**，如 `[单号-MF_PSS.PS_NO]`、`[项次-TF_PSS.ITM]`。别名内表名两侧**不加方括号**（内层 `]` 会提前闭合别名→语法错，§10.25）。多表同名列（MF_PSS/TF_PSS 都有 PS_NO/PS_ID/PRD_NO/OS_NO…）全靠 `-表名.` 后缀区分。
+- 中文名来源 `SunSystem..DICT_FLD.NOTE`，匹配条件必须写 `f.FLD_NAME=c.name AND (f.TAB_NAME=t.name OR f.TAB_NAME=t.name+'.DB')`（§2：表名带 .DB 后缀）。NOTE 为空→回退 `[英文字段-表名.英文字段]`（实查 MF_PSS 无中文字段：QTY_INV/QTY_CASH/AMTN_INV/AMTN_CASH/SCUS_NO/SOUTYPE/SGTFLAG/POS_NO…）。
+- 函数/计算列按主来源字段命名：`dbo.GetPrdtMarkDSC(b.PRD_NO,b.PRD_MARK) AS [特性描述-TF_PSS.PRD_MARK]`（**不要 CAST 成 varchar**，见 §10.36）；无单一来源的合成列直接用中文描述（`[库存说明]`、`[参与合计的单号及数量]`）。
+- `*` 不能起别名 → 全字段报表必须**逐列枚举**：`sys.columns`+`sys.tables` 生成别名清单，动态 SQL 拼好后 `SELECT @sql` 另存为**静态版**；之后改报表只动"开头手写列"与"结尾 FROM/WHERE"两处，中间列清单不碰（生成器见 §12）。
+- 动态 SQL 规矩：中文字面量一律 `N'...'`；**生成的 SQL 内不写 `--` 注释**（§10.28）；别名手工拼 `'['+…+']'`，**不要用 QUOTENAME 拼别名**（输入 >128 字符返回 NULL 且不报错→整段 @cols 变 NULL）；超长中文名先 `LEFT(…,100)`。
+
 ## 10. 已知坑清单
 1. sum(qty-qty_rtn) 任一侧 NULL→整体 NULL→被兜成0，**每项单独 isnull**
 2. 同会话重跑→临时表已存在报错→开头结尾双清理
@@ -181,6 +198,21 @@
 26. **PRDT 无 PRD_MARK 列**：对 `PRDT` 写 `PRD_MARK` 直接报 207（列名无效）。特性值串在 `PRDT1` 与单据表；`PRDT` 上只有 `MOB_ID`。**同名不同义**：`PRD_MARK` 表的 `PRD_MARK` 列=档案名清单（S3;S4），单据/库存表的 `PRD_MARK` 列=特性值串（01060303）——两个都叫 prd_mark，查错表必错
 
 
+<!-- patch:v1.9:sec10 -->
+24. **字典 TAB_NAME 带 .DB 后缀**（§2 已载，仍踩）：生成器写 `f.TAB_NAME=t.name` 永不命中→中文名**静默回退全英文，不报错**。必须兼容 `t.name+'.DB'`。
+25. **字典 NOTE 含 `[√]` 等方括号 → 别名被 `]` 截断**（★实锤）：MF_PSS.TAX_ID=`扣税类别(1不计税[√] 2应税内含 3应税外加)`、MF_PSS.ZHANG_ID=`立帐方式(1单张立帐[√] 2不立帐 3收到发票才立帐)`。`[√]` 是天心字典标"默认项"的惯用写法，**任何表都可能有**。`AS [扣税类别(1不计税[√] 2应税…]` 在第一个 `]` 闭合，剩余裸露→`消息102 "'2'的附近有语法错误"`。一次只报第一个错，修完 TAX_ID 必轮到 ZHANG_ID → **生成时统一清洗**：`[`→`【`、`]`→`】`、去 CR/LF。普通括号 `( )`、`+`、`/` 在 `[]` 别名里合法。
+26. **多层 REPLACE 嵌套要数括号**：5 开 4 关→`消息156 "关键字'FROM'/'AS'附近有语法错误"`（外层脚本，什么都没执行）。改用 CROSS APPLY 逐步清洗（x1 取默认→x2 换`[`→x3 换`]`→x 去换行），每行自配平。
+27. **动态 SQL 的"第N行"≠编辑器第N行**：生成文本第1行=手写列，第N行=第N−1个字段。**分流口诀**：消息里有"(1 行受影响)"→外层已跑通、错在动态SQL；没有→外层脚本本身语法错。粘贴后先 Ctrl+F5 分析。
+28. **生成的 SQL 禁用 `--` 注释**：复制丢换行变一行后，`--` 把同行后面的 `LEFT JOIN…`/`WHERE…` 全吃掉→`消息4104 无法绑定"c.NAME"`。要注释用 `/* */`。
+29. `CAST(x AS varchar)` 不写长度=**截断30字符**；`YEAR(ps_dd)='2026'` 套函数不走索引→`ps_dd>='2026-01-01' AND ps_dd<'2027-01-01'`。
+30. **MF_PSS 多单别共用**（实查 PS_ID：PB/PC/PD/SA/SB/SD，§2）→明细 join 只按 PS_NO 会串单别：必须 `b.PS_NO=a.PS_NO AND b.PS_ID=a.PS_ID`。SA=**销货单**（勿再称"进货单"）。
+31. DICT_FLD 同一 (TAB_NAME,FLD_NAME) 可能多行→取中文用 `OUTER APPLY (SELECT TOP (1) …)`，否则列清单翻倍。
+32. 结果集允许重名列（手写首列与生成列重复）不报错但易混淆→生成时 `AND NOT (t.name='MF_PSS' AND c.name='CLS_ID')` 排除。
+33. **PRDT1 关联口径**：按 `prd_no+prd_mark+wh` 三键取 qty；同键多行直接 join 会让明细翻倍→先 `SUM(qty) GROUP BY` 成子查询再 join；`prd_mark` 为 NULL 时 `=` 永不成立→`ISNULL(…,'')=ISNULL(…,'')`。
+34. **特性值 PRD_MARK 是定长拼接串**（源码实锤，§5）：每段宽度=PMARK.SIZE（按 fldname），段顺序=PRD_MARK 模板（按 PRDT.MOB_ID）。**手工解析必须按定长切，不能按分隔符切**；`''` 与 NULL 都表示"无特性"。
+35. **GetPrdtMarkDSC 是标量 UDF，逐行×逐段查 PMARK_DSC 三表 union，循环内还重复查 PRDT.IDX1** → 大结果集很慢。行数多时先按 `(prd_no,prd_mark)` 去重预计算成临时表再 join 回主查询。
+36. **返回值 nvarchar(1024)、首字符即 `/`**：匹配不到描述的段直接跳过（少一个 `/`）；多行匹配时取值不确定（SELECT 赋值无 ORDER BY）。**CAST 成 varchar(200) 有截断+中文变'?'风险**（英文排序规则库），要么不转，要么 `CAST(… AS nvarchar(200))`。
+
 ## 11. 提问模板
 目标 + 引用章节号（如"特性见§4、函数见§5"）+ 相关行现场数据/报错原文 + 约束（能否改触发器/动历史数据）
 
@@ -189,6 +221,12 @@
 - **重复编码批量删除+核对清单**（已验证）：#del=待删编码（规则：该编码在其档案位置上命中的库存净合计=0 且不是保留码；保留码=有库存优先→库存最大→编码最小）→ #pos 位置命中库存净合计/命中组合数 + #tot 品号总库存 → 核对清单（位置命中库存≠0 即"勿删"）→ 事务内 DELETE PMark_Dsc1，手动 COMMIT/ROLLBACK。要点：库存比对只看该档案在 prd_mark 中的 2 位（`SUBSTRING(prd_mark, codepos, 2)=编码`），**不是整串相等**；核对清单里"位置命中库存=0 而品号总库存>0"=库存都挂在别的编码上，可放心删
 - **特性添加模板**（7 个脚本：s3s4扶手脚 / 座背板非pus1s2 / pu座背垫s1s2 / s6s7横档 / s8g9茶几 / 规格尺寸t1 / 新增t4扶手脚(位置)，建议入库 snippets/特性添加/）：每次只改 3 个参数——@r1=型号或名称关键字（如 '708A'、'ZK05'、'9066FS'）、@X1=前特性(材质)、@X2=后特性(颜色)。流程：#ZZLPM2 按名称+PRD_MARK 选成品 → #ZZLPM3 用 `PATINDEX('%'+品号+'%', TF_BOM.BOM_NO)` 找 BOM 上下层货品并 UNION 成品本身 → #ZZLPM5 取各 (prd_no,fldname) 的 MIN(value) 行并用 fnget_mark_value_prd_no 算下一个可用特征值 MX1 → #ZZLTEMP1 拼 DSC1=@X1+'+'+@X2(新+新)、DSC2=原描述前段+'+'+@X2(原材质+新颜色)、DSC3=@X1(仅新前段) → **先 select 预览，确认后取消注释 INSERT**（先查后更新）。插入规则：组合档案←DSC1、前段←DSC3、后段←DSC2；@X1 为空时(T1/T4/PU)各段都插 DSC2；每段 `NOT EXISTS` 按 (fldname,prd_no,dsc) 防重，排除 '%取消C%' 与纸箱
 - 字段中文名查询：SunSystem..DICT_FLD（见 §2 表字典最后一行，含查询模板）
+
+<!-- patch:v1.9:sec12 -->
+- **中文列名生成器**（建议入库 `snippets/中文列名生成器.sql`，2026-12 验证）：改 `WHERE t.name IN (…)` 换表；兼容 .DB 后缀、NOTE 清洗（§10.25/26）、TOP(1) 防重、排除重复首列；输出 `SELECT @sql` 另存静态版。配套"缺中文字段清单"：`sys.columns` ⟕ `NOT EXISTS DICT_FLD`。
+- **销货单(SA)未结案全字段报表**（已产出静态版，建议入库 `snippets/`）：开头 13 个手写列（业务名称-SALM.NAME / 任务单号-MF_PSS_Z.CU_SO_NO / 单号 / 特性 / 特性描述 / 数量 / 货品代号 / 货品名称 / 仓库 / 出库单号-a.OS_NO / 受订单号-b.OS_NO / 是否结案 / 品名-PRDT.NAME）+ 生成列；筛选 `PS_ID='SA' AND PS_DD∈2026 AND CLS_ID IS NULL AND CHK_MAN IS NULL`。
+- **库存说明四态列**：`COUNT(*) OVER (PARTITION BY prd_no,prd_mark,wh)`=1→"单条"否则"合计"；`SUM(qty) OVER (同 PARTITION) < ISNULL(f.qty,0)`→"不够库存"否则"够库存"（PRDT1 先按三键聚合，§10.33）。
+- **参与合计的单号及数量**：相关子查询 `STUFF(… FOR XML PATH(''),TYPE).value('.','nvarchar(max)')` 按同键捞单号、`GROUP BY PS_NO` 合并同单多行，拼 `SA2026001(5)，SA2026007(7)`；**子查询 WHERE 是主查询条件的副本，改筛选必须同步改**（2017+ 可用 STRING_AGG WITHIN GROUP）。
 
 ## 13. 产品型号资料（来源：产品型号配件表(26年1月）.xlsx，建议放仓库 docs/；特性添加时的材质/颜色写法以此为准）
 - 5 个 sheet：**主**=型号→配件构成；**包装**=型号→包装方式；**实验椅**=编码→配置；**纸箱规格表**=型号→纸箱规格/纸质；**9066系列产品**=配置表
@@ -205,3 +243,6 @@
 - v1.6：单据ID对照表(§2.1：OS_ID/PS_ID/MLID/IJ_ID 各表不同，BIL_ID=转入单)；字典修正(§2.2：TF_MP1.NUMBER 非"母编号"、母件信息在 ID_NO；TF_MP2.MRP_NOS=母件货品)；权限要点(§2.3)；SH_PRDT1/SPC_PSWD/CUST/INDX/MARK/PRDT_BARCODE/TF_MP0 入库；ufn_GetMatchedE1Value；PRDT.KND；现存量口径；**触发器修改议题搁置**
 - v1.7：**SunSystem..DICT_TAB/DICT_FLD 官方数据字典**入库(§2，表名带.DB后缀，含查询模板)；Prdt1 qty=0 行→"有库存"须看数量(§10.22)；§12 工具脚本索引
 - v1.8：更正"沙发族 MOB"误标→组合档案 MOB(a1/a5/a11/a6)对应**纯数字成品编码**；特性添加模板(7脚本/3参数/先查后更新/三处同步)入库 §12；fnget_mark_value_prd_no；重复编码批量删除+核对清单入库 §12；新增 §13 产品型号资料(配件表/包装/纸箱/实验椅)；章节重排：12=工具脚本、13=产品资料、14=变更记录
+<!-- patch:v1.9:sec14 -->
+- v1.9：**中文列名规范**入库（§9.1）；§10.24~36 新坑（字典`[√]`截断别名、.DB 静默回退、REPLACE 括号、动态SQL行号分流、`--`注释吃JOIN、varchar截断、PS_ID串单、PRDT1三键、特性值定长串、UDF性能、nvarchar返回值）；GetPrdtMarkDSC 源码解读入库（§5）；PS_ID 六单别实查、OS_NO 口径验证（§2）；§12 生成器+销货单报表+库存说明+参与合计单号
+
