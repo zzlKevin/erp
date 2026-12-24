@@ -203,14 +203,14 @@
 - 函数/计算列按主来源字段命名：`dbo.GetPrdtMarkDSC(b.PRD_NO,b.PRD_MARK) AS [特性描述-TF_PSS.PRD_MARK]`（**不要 CAST 成 varchar**，见 §10.36）；无单一来源的合成列直接用中文描述（`[库存说明]`、`[参与合计的单号及数量]`）。
 - `*` 不能起别名 → 全字段报表必须**逐列枚举**：`sys.columns`+`sys.tables` 生成别名清单，动态 SQL 拼好后 `SELECT @sql` 另存为**静态版**；之后改报表只动"开头手写列"与"结尾 FROM/WHERE"两处，中间列清单不碰（生成器见 §12）。
 - 动态 SQL 规矩：中文字面量一律 `N'...'`；**生成的 SQL 内不写 `--` 注释**（§10.28）；别名手工拼 `'['+…+']'`，**不要用 QUOTENAME 拼别名**（输入 >128 字符返回 NULL 且不报错→整段 @cols 变 NULL）；超长中文名先 `LEFT(…,100)`。
-37. **LEFT JOIN 后在 WHERE 里过滤右表列**（如 `b.BIL_NO LIKE '%SA%'`）→ 退化为 INNER JOIN，恰好把“缺”的行全滤掉；找缺口用 `NOT EXISTS`，或把右表条件移到 ON <!-- patch:v2.0:sec10 -->
-38. **聚合函数里不能套子查询**（消息 130“不能对包含聚合或子查询的表达式执行聚合函数”）：`SUM(CASE WHEN EXISTS(…) THEN 1 ELSE 0 END)` 非法 → 先 `LEFT JOIN (SELECT DISTINCT …)` 派生表，再 `SUM(CASE WHEN x.列 IS NULL …)`
-39. **一致率要排除“0=0 假一致”**：TAX 一致 4849/4857 是因为多数单税额本来就是 0；验证金额口径须限定 `税额>0.009` 子集，外币/人民币分开算
-40. **“缺数据”先核实关联键再下结论**：曾臆测 MF_ARP.BIL_ID='AR'（实为来源单别 SA/SB…）→ 误报“2022~2026 全部缺应收”；“合并结帐”假设也被 ARP_NO 反查（TOP 30）推翻。排查缺口按**回写栏位分组**：两边都无 / 单头有号表无 / 表有单头无号 / 号不一致——只有“单头有号表无”是真丢失；“两边都无”再按 ZHANG_ID×审核×金额拆，未审核、立帐=2/3、零金额的都是正常缺
-41. **同义列名各表不同**：税额 TF_PSS.TAX（非 TAX_MNY）；制单人 MF_PSS.USR / MF_ARP.USR_NO；审核人 MF_PSS.CHK_MAN / MF_ARP.CHECK_MAN → 写 SQL 前先 `sys.columns` 查一遍，不凭惯例猜
-42. **TF_PSS.AMT 是含税金额**（应税内含）：未税=AMT−TAX，别再加税；AMTN 为空。人民币单 AMT(原币)=0、外币单本位币列=原币×EXC_RTO；SB 应收取负
-43. **`SELECT *` 贴出的结果列序对不上表头**（MF_ARP 40+ 列）→ 验证口径一律显式列名；REM 等 text 列写英文标记（中文在英文排序规则库可能变 '?'）；子表无行时 CROSS APPLY 聚合为 NULL，要 ISNULL 兜底
-44. **手工补录单据的固定动作**：①`sys.key_constraints` 查主键（MF_ARP=(ARP_ID,OPN_ID,ARP_NO)）②`sys.triggers` 看连带（MF_ARP 无）③`SELECT * INTO xx_BAK_日期` 留基线 ④候选落 #临时表、先核对锚点数字 ⑤`BEGIN TRAN`→INSERT→行数/金额/逐行三道核对→手动 COMMIT ⑥REM 写 'MANUAL … 日期' 便于精确回滚 ⑦补后“仍缺数=0”+ERP 界面抽查
+- **LEFT JOIN 后在 WHERE 里过滤右表列**（如 `b.BIL_NO LIKE '%SA%'`）→ 退化为 INNER JOIN，恰好把“缺”的行全滤掉；找缺口用 `NOT EXISTS`，或把右表条件移到 ON <!-- patch:v2.0:sec10 -->
+- **聚合函数里不能套子查询**（消息 130“不能对包含聚合或子查询的表达式执行聚合函数”）：`SUM(CASE WHEN EXISTS(…) THEN 1 ELSE 0 END)` 非法 → 先 `LEFT JOIN (SELECT DISTINCT …)` 派生表，再 `SUM(CASE WHEN x.列 IS NULL …)`
+- **一致率要排除“0=0 假一致”**：TAX 一致 4849/4857 是因为多数单税额本来就是 0；验证金额口径须限定 `税额>0.009` 子集，外币/人民币分开算
+- **“缺数据”先核实关联键再下结论**：曾臆测 MF_ARP.BIL_ID='AR'（实为来源单别 SA/SB…）→ 误报“2022~2026 全部缺应收”；“合并结帐”假设也被 ARP_NO 反查（TOP 30）推翻。排查缺口按**回写栏位分组**：两边都无 / 单头有号表无 / 表有单头无号 / 号不一致——只有“单头有号表无”是真丢失；“两边都无”再按 ZHANG_ID×审核×金额拆，未审核、立帐=2/3、零金额的都是正常缺
+- **同义列名各表不同**：税额 TF_PSS.TAX（非 TAX_MNY）；制单人 MF_PSS.USR / MF_ARP.USR_NO；审核人 MF_PSS.CHK_MAN / MF_ARP.CHECK_MAN → 写 SQL 前先 `sys.columns` 查一遍，不凭惯例猜
+- **TF_PSS.AMT 是含税金额**（应税内含）：未税=AMT−TAX，别再加税；AMTN 为空。人民币单 AMT(原币)=0、外币单本位币列=原币×EXC_RTO；SB 应收取负
+- **`SELECT *` 贴出的结果列序对不上表头**（MF_ARP 40+ 列）→ 验证口径一律显式列名；REM 等 text 列写英文标记（中文在英文排序规则库可能变 '?'）；子表无行时 CROSS APPLY 聚合为 NULL，要 ISNULL 兜底
+- **手工补录单据的固定动作**：①`sys.key_constraints` 查主键（MF_ARP=(ARP_ID,OPN_ID,ARP_NO)）②`sys.triggers` 看连带（MF_ARP 无）③`SELECT * INTO xx_BAK_日期` 留基线 ④候选落 #临时表、先核对锚点数字 ⑤`BEGIN TRAN`→INSERT→行数/金额/逐行三道核对→手动 COMMIT ⑥REM 写 'MANUAL … 日期' 便于精确回滚 ⑦补后“仍缺数=0”+ERP 界面抽查
 
 ## 10. 已知坑清单
 1. sum(qty-qty_rtn) 任一侧 NULL→整体 NULL→被兜成0，**每项单独 isnull**
