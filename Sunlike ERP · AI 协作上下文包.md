@@ -1,4 +1,4 @@
-# Sunlike ERP · AI 协作上下文包 v1.9
+# Sunlike ERP · AI 协作上下文包 v2.0
 > 环境：天心 Sunlike2004 ERP / SQL Server / 库 DB_003。
 > 回答前先读完；与现场数据冲突时以现场为准，但必须指出冲突点。
 > **检索不到上下文包正文时，先说明"读不到 §x"并请用户贴原文，禁止用外部文档/通用知识补位后下结论**；
@@ -26,6 +26,15 @@
 | 待分析订单 | TF_MP0 | MRP 分析前订单暂存：SO_ID/SO_NO/EST_ITM/PRD_NO/PRD_MARK/QTY/EST_DD |
 | **官方数据字典** | **SunSystem..DICT_TAB / DICT_FLD** | 表名→中文名；表名.字段→中文名/类型/长度/主键。**表名带 .DB 后缀**（如 'MF_MO.DB'）。查字段：`SELECT FLD_NAME,NOTE,FLD_TYPE,FLD_LEN,ISPK FROM SunSystem..DICT_FLD WHERE TAB_NAME='MF_MO.DB' ORDER BY FLD_NO`；查表：`SELECT TAB_NAME,TAB_TITLE FROM SunSystem..DICT_TAB WHERE TAB_TITLE LIKE '%制令%'`；按中文名反查表/字段：`WHERE NOTE LIKE '%已领%'`。注意：字典标注未必等于实际使用（§10.20）
 | 单据表头通用 | MF_PSS/MF_ML/MF_IJ | 表头均含 USR/CHK_MAN/CANCEL_ID/CLS_DATE/DEP/SAL_NO/CUS_NO/BIL_TYPE；MF_ML 另有 MO_NO=来源制令单、MM_NO+MM_ITM=缴库单关联、WH_MTL；MF_PSS 的 OS_ID/OS_NO=原单(退回类单据指回原单) |
+| 单别实查（DB_003） | MF_PSS.PS_ID | 2026-12 实查分组共 6 种：PB、PC、PD、SA、SB、SD；SA=销货单（未结案报表在用），其余单别含义待确认；PC 样例：cu_so_no='SO250424015（OSJ2502018V）WW/2025-27'、cu_so_mc='出口-26025'、QRDZ='T'（出口业务） |
+| 业务员主档 | SALM | SAL_NO（键）/NAME=业务名称；MF_PSS.SAL_NO 关联此键（销货单报表"业务名称"来源） |
+| 销货单头补充表 | MF_PSS_Z | CU_SO_NO=任务单号（用户口径）；按 PS_NO 关联 MF_PSS（是否另有 PS_ID 待现场确认，若有则 join 加 PS_ID 防串单） |
+| 销货单 OS_NO 口径 | MF_PSS / TF_PSS | ★已验证(2026-12-24 数据核对)：主表 a.OS_NO=出库单号、子表 b.OS_NO=受订单号 |
+| 应收应付凭单 ★ <!-- patch:v2.0:sec2 --> | **MF_ARP**（**只有表头、无 TF_ARP**；MF_AREP/TF_AREP 为空表未用） | BIL_ID=**来源单别**（2026-12 实查 11 种：SA 4852/SB 79/SD 10 销货侧、PC 2973/PB 48/PD 261 进货侧、TB 770/TC 142 托工缴回/退回、ER 719/EP 837 其它收入/支出、LP 5992 含义待查 DICT_TAB），BIL_NO=来源单号；**一单一行**（BIL_ITM 全 NULL，4931 行=4931 单）；ARP_NO=`AR`（应收侧 SA/SB/SD/ER）或 `AP`（应付侧）+YYMMDD+3 位流水（AR261224008 / AP261221002）；主键 (ARP_ID,OPN_ID,ARP_NO)，ARP_ID='1'/OPN_ID='2' 恒定；无触发器。金额列=**本位币**：AMTN 含税 / AMTN_NET 未税 / TAX 税额，AMT=原币（人民币单 0 或 NULL）；AMTN_RCV·AMT_RCV 已收、AMTN_RSV·AMT_RSV 预收、AMTN_DIS 折让、RP_DD 结案日（恰=CLOSE_ID='T' 的 113 行）、CLOSE_ID（'T' 已结案 / NULL 未结 4402 / 'F' 416 来源不明）、BAT_NO 恒 ''、CHECK_MAN 全库 NULL 未用、USR_NO 制单人、SYS_DATE、PAY_DD/CHK_DD/PAY_REM/BIL_TYPE/ZHANG_ID |
+| 销货单↔应收关联与金额口径 ★（2026-12-24，4857 张配对验证） | MF_PSS ↔ MF_ARP | 正向 `MF_ARP.BIL_NO=MF_PSS.PS_NO AND MF_ARP.BIL_ID=MF_PSS.PS_ID`；回写 `MF_PSS.ARP_NO/ARP_DD` → `MF_ARP.ARP_NO=MF_PSS.ARP_NO`；**判“有无应收”两者取 OR**。MF_ARP 抄自 MF_PSS 且 100% 一致：CUS_NO/SAL_NO/CUR_ID/EXC_RTO/PAY_DD/CHK_DD/BIL_TYPE/PAY_REM/ZHANG_ID；BIL_DD=ARP_DD 4560 / =PS_DD 4477（重叠）→ 用 `COALESCE(ARP_DD,PS_DD)`；CHECK_MAN≠CHK_MAN、BAT_NO≠单号。**AMTN=SUM(TF_PSS.AMT)、AMTN_NET=SUM(AMT)−SUM(TAX)、TAX=SUM(TF_PSS.TAX)**；人民币单 AMT=0（4328/4499）；外币单 AMT=原币合计、本位币列=原币×EXC_RTO（355/358，余为舍入）；**SB 销退应收=负数**（79/79=−子表合计）；固定 ARP_ID '1' / OPN_ID '2' / BIL_ITM NULL / ISMULTCUS NULL / BAT_NO '' |
+| 销货单立帐栏位 | MF_PSS | ZHANG_ID 立帐方式（1 单张立帐[√] 2 不立帐 3 收到发票才立帐；**=2/3 的单没有应收属正常**；2026 年 SA 立帐1 6073/立帐3 5，SB 立帐1 86）；ARP_NO/ARP_DD 应收回写；CHK_FULL_PAY 全额收款标志；PAY_DD/CHK_DD/PAY_MTH/PAY_DAYS/CHK_DAYS/PAY_REM 付款条件；BIL_TYPE 结帐类别（ARP 实查 01 2449/07 890/09 381/05 375/06 236/10 209/04 272…）；RP_NO；AMTN_IRP/AMT_IRP/TAX_IRP/AMTN_NET_IRP 发票列；制单人=**USR**、审核人=CHK_MAN（MF_ARP 为 USR_NO / CHECK_MAN） |
+| 销货明细金额口径 ★ | TF_PSS | 税额列名=**TAX**（无 TAX_MNY）；**AMT=含税金额**（应税内含存法，TAX 为倒算的内含税额），未税=AMT−TAX，**`AMT+TAX` 是错的（多算 10%~13%）**；AMTN 列实查为空、不可用。验证：MF_ARP.AMTN_NET×(1+税率)=AMTN 对 10%/13%/4.5% 整除成立；汇总按 `PS_NO+PS_ID`（§10.30） |
+| 2026-12-24 应收缺口事件 | MF_ARP / MF_ARP_BAK_20261224 | ARP_NO **AR260102001～AR260319017**（2026-01-02～03-19 立帐：SA 1001 + SB 9 张，本位币含税 SA 31,873,650.30 / SB −37,577.17；其中外币 79、零金额 154）整段丢失——单号仍回写在 MF_PSS.ARP_NO、无冲销记录、CHK_FULL_PAY 全空、库内 TF_PSS_ARP/TF_GK_ARP/TF_CLS 无可恢复源 → 已按 §12 脚本手工重建（REM='MANUAL REBUILD 2026-12-24: …'），补后 SA 5853 / SB 88 行；备份表 MF_ARP_BAK_20261224（丢失后基线，不含该段）。另：MF_ARP 中 SA 最早 BIL_DD=2025-03-21、SB 2025-10-28 → 更早销货单无应收记录，去向待查（归档/清档？）；系统会为零金额单生成应收（SA 零金额行 809）→ 161 张“已审核·零金额·ARP_NO 空”的 SA 属从未立帐，低优先级 |
 
 ### 2.1 单据ID对照表（★多单据共用一表，查询/统计必须带单据ID过滤）
 - 各表"本单据ID"字段名**互不相同**：MF_POS→**OS_ID**(PO采购/SO受订/SR受订退回)；MF_PSS→**PS_ID**(PC进货/PB进货退回/PD进货折让/SA销货/SB销货退回)；MF_ML→**MLID**(ML生产领料/M2生产退料/M3生产补料/M4托工领料/M5托工退料/M6托工补料)；MF_IJ→**IJ_ID**(IJ库存调整/XA生产领料调整/XB非生产领料/XC成品缴库调整/XD生产退料调整/XE非生产退料/XF报废入废品仓/XJ库存报废)；MF_SQD→WS报废申请/SW非生产领料申请/WX非生产退料申请；MF_CK→CK出库/KB出库退回
@@ -48,10 +57,6 @@
 - 单据/审核：CHK_BIL_MO/SA/PC/BX 单据类别权限、ChkSHStocks 审核时检测库存、ISOVERSH_SO 受订单越级审核、ChkSpanMonth 跨月审核管制
 
 <!-- patch:v1.9:sec2 -->
-| 单别实查（DB_003） | MF_PSS.PS_ID | 2026-12 实查分组共 6 种：PB、PC、PD、SA、SB、SD；SA=销货单（未结案报表在用），其余单别含义待确认；PC 样例：cu_so_no='SO250424015（OSJ2502018V）WW/2025-27'、cu_so_mc='出口-26025'、QRDZ='T'（出口业务） |
-| 业务员主档 | SALM | SAL_NO（键）/NAME=业务名称；MF_PSS.SAL_NO 关联此键（销货单报表"业务名称"来源） |
-| 销货单头补充表 | MF_PSS_Z | CU_SO_NO=任务单号（用户口径）；按 PS_NO 关联 MF_PSS（是否另有 PS_ID 待现场确认，若有则 join 加 PS_ID 防串单） |
-| 销货单 OS_NO 口径 | MF_PSS / TF_PSS | ★已验证(2026-12-24 数据核对)：主表 a.OS_NO=出库单号、子表 b.OS_NO=受订单号 |
 
 ## 3. 单据状态口径（全系统通用）
 - 已审核=`isnull(ltrim(rtrim(chk_man)),'')<>''`；已作废=cancel_id非空；已结案=close_id='T'
@@ -166,6 +171,14 @@
 - 函数/计算列按主来源字段命名：`dbo.GetPrdtMarkDSC(b.PRD_NO,b.PRD_MARK) AS [特性描述-TF_PSS.PRD_MARK]`（**不要 CAST 成 varchar**，见 §10.36）；无单一来源的合成列直接用中文描述（`[库存说明]`、`[参与合计的单号及数量]`）。
 - `*` 不能起别名 → 全字段报表必须**逐列枚举**：`sys.columns`+`sys.tables` 生成别名清单，动态 SQL 拼好后 `SELECT @sql` 另存为**静态版**；之后改报表只动"开头手写列"与"结尾 FROM/WHERE"两处，中间列清单不碰（生成器见 §12）。
 - 动态 SQL 规矩：中文字面量一律 `N'...'`；**生成的 SQL 内不写 `--` 注释**（§10.28）；别名手工拼 `'['+…+']'`，**不要用 QUOTENAME 拼别名**（输入 >128 字符返回 NULL 且不报错→整段 @cols 变 NULL）；超长中文名先 `LEFT(…,100)`。
+37. **LEFT JOIN 后在 WHERE 里过滤右表列**（如 `b.BIL_NO LIKE '%SA%'`）→ 退化为 INNER JOIN，恰好把“缺”的行全滤掉；找缺口用 `NOT EXISTS`，或把右表条件移到 ON <!-- patch:v2.0:sec10 -->
+38. **聚合函数里不能套子查询**（消息 130“不能对包含聚合或子查询的表达式执行聚合函数”）：`SUM(CASE WHEN EXISTS(…) THEN 1 ELSE 0 END)` 非法 → 先 `LEFT JOIN (SELECT DISTINCT …)` 派生表，再 `SUM(CASE WHEN x.列 IS NULL …)`
+39. **一致率要排除“0=0 假一致”**：TAX 一致 4849/4857 是因为多数单税额本来就是 0；验证金额口径须限定 `税额>0.009` 子集，外币/人民币分开算
+40. **“缺数据”先核实关联键再下结论**：曾臆测 MF_ARP.BIL_ID='AR'（实为来源单别 SA/SB…）→ 误报“2022~2026 全部缺应收”；“合并结帐”假设也被 ARP_NO 反查（TOP 30）推翻。排查缺口按**回写栏位分组**：两边都无 / 单头有号表无 / 表有单头无号 / 号不一致——只有“单头有号表无”是真丢失；“两边都无”再按 ZHANG_ID×审核×金额拆，未审核、立帐=2/3、零金额的都是正常缺
+41. **同义列名各表不同**：税额 TF_PSS.TAX（非 TAX_MNY）；制单人 MF_PSS.USR / MF_ARP.USR_NO；审核人 MF_PSS.CHK_MAN / MF_ARP.CHECK_MAN → 写 SQL 前先 `sys.columns` 查一遍，不凭惯例猜
+42. **TF_PSS.AMT 是含税金额**（应税内含）：未税=AMT−TAX，别再加税；AMTN 为空。人民币单 AMT(原币)=0、外币单本位币列=原币×EXC_RTO；SB 应收取负
+43. **`SELECT *` 贴出的结果列序对不上表头**（MF_ARP 40+ 列）→ 验证口径一律显式列名；REM 等 text 列写英文标记（中文在英文排序规则库可能变 '?'）；子表无行时 CROSS APPLY 聚合为 NULL，要 ISNULL 兜底
+44. **手工补录单据的固定动作**：①`sys.key_constraints` 查主键（MF_ARP=(ARP_ID,OPN_ID,ARP_NO)）②`sys.triggers` 看连带（MF_ARP 无）③`SELECT * INTO xx_BAK_日期` 留基线 ④候选落 #临时表、先核对锚点数字 ⑤`BEGIN TRAN`→INSERT→行数/金额/逐行三道核对→手动 COMMIT ⑥REM 写 'MANUAL … 日期' 便于精确回滚 ⑦补后“仍缺数=0”+ERP 界面抽查
 
 ## 10. 已知坑清单
 1. sum(qty-qty_rtn) 任一侧 NULL→整体 NULL→被兜成0，**每项单独 isnull**
@@ -215,6 +228,8 @@
 
 ## 11. 提问模板
 目标 + 引用章节号（如"特性见§4、函数见§5"）+ 相关行现场数据/报错原文 + 约束（能否改触发器/动历史数据）
+- **销货单应收缺口排查四步**（2026-12-24 验证）：①MF_ARP 一单几行（`COUNT(*)` vs `COUNT(DISTINCT BIL_NO)`）②按 ZHANG_ID×ARP_NO 回写状态分组（两边都无/单头有号表无/表有单头无号/不一致）③缺口清单+CROSS APPLY 子表合计（AMT 含税、未税=AMT−TAX）④金额口径对照（AMTN/AMTN_NET/TAX/AMT 各候选公式的一致数，限定税额>0 与外币子集）。坑见 §10.37~40 <!-- patch:v2.0:sec12 -->
+- **销货立账补录**（`snippets/销货立账补录.sql`，2026-12-24 已执行，补 1010 行）：Step1 `#补`：`SGN`（SB=−1/其余 1）×`RMB`（CUR_ID 空=1）两个开关算 AMT/AMTN/TAX/AMTN_NET，BIL_DD=`COALESCE(ARP_DD,PS_DD)`，筛选 `PS_ID IN('SA','SB') AND ARP_NO<>'' AND NOT EXISTS(MF_ARP.ARP_NO)` → Step2 核对锚点（SA 1001/SB 9、SB仍为正=0、外币且有税额=0、原币合计 23,121,117.28、外币折算差额 8,790,110.19）→ Step3 TRAN 内 INSERT 26 列（ARP_ID '1'/OPN_ID '2'/BAT_NO ''/REM 英文标记，其余未用列走 NULL）→ Step4 三道核对（应补=实补、逐行 0 差异、SA 5853/SB 88）→ Step5 仍缺数=0 + ERP 应收管理抽查 SA/外币 SA/SB 各一张；回滚 `DELETE … WHERE REM LIKE 'MANUAL REBUILD 2026-12-24%'`
 
 ## 12. 已验证可用的工具脚本（完整SQL见仓库 snippets/ 目录）
 - **重复特性编码排查**：同一货品同一档案下描述重复→列出所有重复编码→按清单位置切片匹配 Prdt1 完整组合→显示各编码库存及换码目标组合。关键点：段位置=(段序-1)*2+1 取2位；"有库存"用 `HAVING SUM(qty)<>0`（§10.22）；保留码与删除码需人工决定
@@ -245,4 +260,5 @@
 - v1.8：更正"沙发族 MOB"误标→组合档案 MOB(a1/a5/a11/a6)对应**纯数字成品编码**；特性添加模板(7脚本/3参数/先查后更新/三处同步)入库 §12；fnget_mark_value_prd_no；重复编码批量删除+核对清单入库 §12；新增 §13 产品型号资料(配件表/包装/纸箱/实验椅)；章节重排：12=工具脚本、13=产品资料、14=变更记录
 <!-- patch:v1.9:sec14 -->
 - v1.9：**中文列名规范**入库（§9.1）；§10.24~36 新坑（字典`[√]`截断别名、.DB 静默回退、REPLACE 括号、动态SQL行号分流、`--`注释吃JOIN、varchar截断、PS_ID串单、PRDT1三键、特性值定长串、UDF性能、nvarchar返回值）；GetPrdtMarkDSC 源码解读入库（§5）；PS_ID 六单别实查、OS_NO 口径验证（§2）；§12 生成器+销货单报表+库存说明+参与合计单号
+- v2.0：**应收体系入库**（§2：MF_ARP 结构 / BIL_ID=来源单别 / 一单一行 / AR·AP 单号规则、MF_PSS↔MF_ARP 关联与 ARP_NO·ARP_DD 回写、立帐栏位 ZHANG_ID/CHK_FULL_PAY/付款条件、TF_PSS.AMT 含税口径）；2026-12-24 应收缺口事件（AR260102001～AR260319017 丢失→手工重建 1010 行）；§10.37~44（LEFT JOIN 退化、聚合套子查询、0=0 假一致、关联键先核实、同义列名、含税口径、SELECT * 列序、补录固定动作）；§12 缺口排查四步 + 销货立账补录脚本；v1.9 遗留在 §2.3 之后的 4 行表格归位到 §2 表 <!-- patch:v2.0:sec14 -->
 
