@@ -1,4 +1,4 @@
-# Sunlike ERP · AI 协作上下文包 v2.2
+# Sunlike ERP · AI 协作上下文包 v2.3
 > 环境：天心 Sunlike2004 ERP / SQL Server / 库 DB_003。
 > 回答前先读完；与现场数据冲突时以现场为准，但必须指出冲突点。
 > **检索不到上下文包正文时，先说明"读不到 §x"并请用户贴原文，禁止用外部文档/通用知识补位后下结论**；
@@ -207,16 +207,6 @@
 - 函数/计算列按主来源字段命名：`dbo.GetPrdtMarkDSC(b.PRD_NO,b.PRD_MARK) AS [特性描述-TF_PSS.PRD_MARK]`（**不要 CAST 成 varchar**，见 §10.35）；无单一来源的合成列直接用中文描述（`[库存说明]`、`[参与合计的单号及数量]`）。
 - `*` 不能起别名 → 全字段报表必须**逐列枚举**：`sys.columns`+`sys.tables` 生成别名清单，动态 SQL 拼好后 `SELECT @sql` 另存为**静态版**；之后改报表只动"开头手写列"与"结尾 FROM/WHERE"两处，中间列清单不碰（生成器见 §12）。
 - 动态 SQL 规矩：中文字面量一律 `N'...'`；**生成的 SQL 内不写 `--` 注释**（§10.27）；别名手工拼 `'['+…+']'`，**不要用 QUOTENAME 拼别名**（输入 >128 字符返回 NULL 且不报错→整段 @cols 变 NULL）；超长中文名先 `LEFT(…,100)`。
-- **LEFT JOIN 后在 WHERE 里过滤右表列**（如 `b.BIL_NO LIKE '%SA%'`）→ 退化为 INNER JOIN，恰好把“缺”的行全滤掉；找缺口用 `NOT EXISTS`，或把右表条件移到 ON <!-- patch:v2.0:sec10 -->
-- **聚合函数里不能套子查询**（消息 130“不能对包含聚合或子查询的表达式执行聚合函数”）：`SUM(CASE WHEN EXISTS(…) THEN 1 ELSE 0 END)` 非法 → 先 `LEFT JOIN (SELECT DISTINCT …)` 派生表，再 `SUM(CASE WHEN x.列 IS NULL …)`
-- **一致率要排除“0=0 假一致”**：TAX 一致 4849/4857 是因为多数单税额本来就是 0；验证金额口径须限定 `税额>0.009` 子集，外币/人民币分开算
-- **“缺数据”先核实关联键再下结论**：曾臆测 MF_ARP.BIL_ID='AR'（实为来源单别 SA/SB…）→ 误报“2022~2026 全部缺应收”；“合并结帐”假设也被 ARP_NO 反查（TOP 30）推翻。排查缺口按**回写栏位分组**：两边都无 / 单头有号表无 / 表有单头无号 / 号不一致——只有“单头有号表无”是真丢失；“两边都无”再按 ZHANG_ID×审核×金额拆，未审核、立帐=2/3、零金额的都是正常缺
-- **同义列名各表不同**：税额 TF_PSS.TAX（非 TAX_MNY）；制单人 MF_PSS.USR / MF_ARP.USR_NO；审核人 MF_PSS.CHK_MAN / MF_ARP.CHECK_MAN → 写 SQL 前先 `sys.columns` 查一遍，不凭惯例猜
-- **TF_PSS.AMT 是含税金额**（应税内含）：未税=AMT−TAX，别再加税；AMTN 为空。人民币单 AMT(原币)=0、外币单本位币列=原币×EXC_RTO；SB 应收取负
-- **`SELECT *` 贴出的结果列序对不上表头**（MF_ARP 40+ 列）→ 验证口径一律显式列名；REM 等 text 列写英文标记（中文在英文排序规则库可能变 '?'）；子表无行时 CROSS APPLY 聚合为 NULL，要 ISNULL 兜底
-- **手工补录单据的固定动作**：①`sys.key_constraints` 查主键（MF_ARP=(ARP_ID,OPN_ID,ARP_NO)）②`sys.triggers` 看连带（MF_ARP 无）③`SELECT * INTO xx_BAK_日期` 留基线 ④候选落 #临时表、先核对锚点数字 ⑤`BEGIN TRAN`→INSERT→行数/金额/逐行三道核对→手动 COMMIT ⑥REM 写 'MANUAL … 日期' 便于精确回滚 ⑦补后“仍缺数=0”+ERP 界面抽查
-45. **新增触发器/函数统一加 ZZL 前缀**（如 zzl_fn_*、ZZLPM*），与系统原生对象区分；旧脚本临时表名（#t2/#del/#ZZLPM2…）不统一，读旧脚本按注释理解，不再回头改 <!-- patch:v2.1:sec10 -->
-46. **扩展字段表 _Z 的 cu_so_no=生产任务单号**（第三方系统单号，≠mo_no，所有 _Z 表同口径）；特性异常先查 MF_TW_Z.u_mark / MF_MO_Z.mark_y 是否为 'T'（勾选=触发器不自动更新）
 
 ## 10. 已知坑清单
 1. sum(qty-qty_rtn) 任一侧 NULL→整体 NULL→被兜成0，**每项单独 isnull**
@@ -227,7 +217,7 @@
 3c. 层级疑点：107 UP_WH='0000'（v2.1 更正，原误写 '4'）、310 UP_WH='309'、30301/30302 UP_WH='3' 而非 '303'；MY_WH 混有库位码（2BQ-1~4/2L-1~6/2K27-40）
 4. 特性空值沿单据链传播，修源头表（MP1）而非末端
 5. 触发器含 close_id='F' → 结案后不再维护
-6. 测函数返回用 isnull(...,'<NULL>') 显形，并说明在哪个库执行
+6. 测函数返回用 isnull(...,'&lt;NULL&gt;') 显形，并说明在哪个库执行
 7. fn_get_dsc（源码确认）/ zzl_fn_find_value_by_dsc：TOP 1 无 ORDER BY，跨层重值/重名不确定
 8. **组合档案按2位解析**（旧文档4位说法已废弃）；存储值串可能因末尾裁剪短于段数×2
 9. fn_find_pmark_dsc_t 三层描述**相加**：同值在多层登记才会重复输出（实际同值一般只在一层登记，§4.3）；组合档案须控制串含组合名
@@ -244,7 +234,6 @@
 20. 单据特性为空不一定是计算失败：系统开关 CboCboBill_Prdt（单据的货品特征必须输入）关闭时允许空特性保存；排查特性空值先确认此开关状态
 21. **Prdt1 中存在大量 qty=0 的行**：判断"某特性组合有没有库存"必须看数量（`HAVING SUM(qty)<>0` 或 `ISNULL(qty,0)<>0`），**不能用行是否存在（prd_mark IS NOT NULL）判断**；需要按窗口合计过滤时须再包一层 SELECT
 22. **新增特性必须三处同步**：组合档案(S1S2/S3S4/S6S7/S8G9)+前段(S1/S3/S6/S8)+后段(S2/S4/S7/G9)各插一行 PMARK_DSC1（**§12 模板代码只覆盖 DSC1**；PMARK_DSC2/PMARK_DSC 的新增/删除脚本未提供，如需按中类/全局登记要另写），描述分别为 新材质+新颜色 / 新材质 / 原材质+新颜色；只插组合段会出现"组合描述能选、单段描述缺失"。T1/T4 等单档案只插一行。模板见 §12
-
 
 <!-- patch:v1.9:sec10 -->
 23. **字典 TAB_NAME 带 .DB 后缀**（§2 已载，仍踩）：生成器写 `f.TAB_NAME=t.name` 永不命中→中文名**静默回退全英文，不报错**。必须兼容 `t.name+'.DB'`。
@@ -265,14 +254,22 @@
 37. **"纠正用户"前先自查**：用肯定语气否定用户说法前，先确认 §2/§4 没有相反记载；本例即把 §4.1 的已知事实当成错误纠正，一次对话废掉三轮。结论必须能指回某个 §（对齐 §11 提问模板）
 38. **PRDT 无 PRD_MARK 列**：对 `PRDT` 写 `PRD_MARK` 直接报 207（列名无效）。特性值串在 `PRDT1` 与单据表；`PRDT` 上只有 `MOB_ID`。**同名不同义**：`PRD_MARK` 表的 `PRD_MARK` 列=档案名清单（S3;S4），单据/库存表的 `PRD_MARK` 列=特性值串（01060303）——两个都叫 prd_mark，查错表必错。**同名不同义还有 ID_NO**：TF_MO.ID_NO=配方号、TF_MP1.ID_NO=母件货品->版本号、TF_POS.ID_NO=母件配方；**OS_ID**：MF_POS=单据类别、MF_PSS=原单类别
 39. **CTE 只在单条语句内有效**（与临时表不同）：多步脚本（预览→#del→#pos→DELETE）跨语句引用 CTE 会报 `208 对象名 'xx' 无效`。凡后面还要用的中间结果一律 `SELECT … INTO #临时表` 落地，并在脚本开头统一双清理。附：`SUM(列)` 遇 NULL 会报「警告: 聚合或其他 SET 操作消除了 Null 值」，且全 NULL 组 `SUM` 得 NULL 而非 0 → `HAVING SUM(x)<>0` 要写 `SUM(ISNULL(x,0))`
-45. **不取字段的关联表要注释掉、不要删除**：`--left join TF_TZ E on A.TZ_NO = E.TZ_NO --生产通知单子表` 保留在 SQL 里，后人才能看出表间关系；需要其字段时用 `OUTER APPLY (SELECT TOP 1 … )` 取一行，避免明细翻倍 <!-- patch:v2.2:sec10 -->
-46. **LEFT JOIN 明细表即使不取字段也会翻倍**：一张通知单对应多行 TF_TZ/TZERR 时，每行日报明细被复制多份 → 合计虚增；要么注释掉，要么先按关联键 `GROUP BY` 成派生表再 JOIN
-47. **日报"不合格量"≠报废量**：`TF_WR.QTY_LOST` 含报废+返工，统计报废必须走 `TZERR.PRC_ID IN ('1','2')` + `MY_WH.INVALID='T'`，返工 = 不合格 − 报废；`QTY_NOTPASS`（制程不合格量）是另一字段，不要拿它当"不合格量"
-48. **TZERR 的仓库列是 WH2（入库仓库），不是 WH**；仓库主档在本库叫 MY_WH（官方文档写 MF_WH）；报废仓旗标 = `MY_WH.INVALID='T'`
+40. **LEFT JOIN 后在 WHERE 里过滤右表列**（如 `b.BIL_NO LIKE '%SA%'`）→ 退化为 INNER JOIN，恰好把“缺”的行全滤掉；找缺口用 `NOT EXISTS`，或把右表条件移到 ON <!-- patch:v2.3:sec10 -->
+41. **聚合函数里不能套子查询**（消息 130“不能对包含聚合或子查询的表达式执行聚合函数”）：`SUM(CASE WHEN EXISTS(…) THEN 1 ELSE 0 END)` 非法 → 先 `LEFT JOIN (SELECT DISTINCT …)` 派生表，再 `SUM(CASE WHEN x.列 IS NULL …)`
+42. **一致率要排除“0=0 假一致”**：TAX 一致 4849/4857 是因为多数单税额本来就是 0；验证金额口径须限定 `税额>0.009` 子集，外币/人民币分开算
+43. **“缺数据”先核实关联键再下结论**：曾臆测 MF_ARP.BIL_ID='AR'（实为来源单别 SA/SB…）→ 误报“2022~2026 全部缺应收”；“合并结帐”假设也被 ARP_NO 反查（TOP 30）推翻。排查缺口按**回写栏位分组**：两边都无 / 单头有号表无 / 表有单头无号 / 号不一致——只有“单头有号表无”是真丢失；“两边都无”再按 ZHANG_ID×审核×金额拆，未审核、立帐=2/3、零金额的都是正常缺
+44. **同义列名各表不同**：税额 TF_PSS.TAX（非 TAX_MNY）；制单人 MF_PSS.USR / MF_ARP.USR_NO；审核人 MF_PSS.CHK_MAN / MF_ARP.CHECK_MAN → 写 SQL 前先 `sys.columns` 查一遍，不凭惯例猜
+45. **TF_PSS.AMT 是含税金额**（应税内含）：未税=AMT−TAX，别再加税；AMTN 为空。人民币单 AMT(原币)=0、外币单本位币列=原币×EXC_RTO；SB 应收取负
+46. **`SELECT *` 贴出的结果列序对不上表头**（MF_ARP 40+ 列）→ 验证口径一律显式列名；REM 等 text 列写英文标记（中文在英文排序规则库可能变 '?'）；子表无行时 CROSS APPLY 聚合为 NULL，要 ISNULL 兜底
+47. **手工补录单据的固定动作**：①`sys.key_constraints` 查主键（MF_ARP=(ARP_ID,OPN_ID,ARP_NO)）②`sys.triggers` 看连带（MF_ARP 无）③`SELECT * INTO xx_BAK_日期` 留基线 ④候选落 #临时表、先核对锚点数字 ⑤`BEGIN TRAN`→INSERT→行数/金额/逐行三道核对→手动 COMMIT ⑥REM 写 'MANUAL … 日期' 便于精确回滚 ⑦补后“仍缺数=0”+ERP 界面抽查
+48. **新增触发器/函数统一加 ZZL 前缀**（如 zzl_fn_*、ZZLPM*），与系统原生对象区分；旧脚本临时表名（#t2/#del/#ZZLPM2…）不统一，读旧脚本按注释理解，不再回头改
+49. **扩展字段表 _Z 的 cu_so_no=生产任务单号**（第三方系统单号，≠mo_no，所有 _Z 表同口径）；特性异常先查 MF_TW_Z.u_mark / MF_MO_Z.mark_y 是否为 'T'（勾选=触发器不自动更新）
+50. **不取字段的关联表要注释掉、不要删除**：`--left join TF_TZ E on A.TZ_NO = E.TZ_NO --生产通知单子表` 保留在 SQL 里，后人才能看出表间关系；需要其字段时用 `OUTER APPLY (SELECT TOP 1 … )` 取一行，避免明细翻倍 <!-- patch:v2.2:sec10 -->
+51. **LEFT JOIN 明细表即使不取字段也会翻倍**：一张通知单对应多行 TF_TZ/TZERR 时，每行日报明细被复制多份 → 合计虚增；要么注释掉，要么先按关联键 `GROUP BY` 成派生表再 JOIN
+52. **日报"不合格量"≠报废量**：`TF_WR.QTY_LOST` 含报废+返工，统计报废必须走 `TZERR.PRC_ID IN ('1','2')` + `MY_WH.INVALID='T'`，返工 = 不合格 − 报废；`QTY_NOTPASS`（制程不合格量）是另一字段，不要拿它当"不合格量"
+53. **TZERR 的仓库列是 WH2（入库仓库），不是 WH**；仓库主档在本库叫 MY_WH（官方文档写 MF_WH）；报废仓旗标 = `MY_WH.INVALID='T'`
 ## 11. 提问模板
 目标 + 引用章节号（如"特性见§4、函数见§5"）+ 相关行现场数据/报错原文 + 约束（能否改触发器/动历史数据）
-- **销货单应收缺口排查四步**（2026-12-24 验证）：①MF_ARP 一单几行（`COUNT(*)` vs `COUNT(DISTINCT BIL_NO)`）②按 ZHANG_ID×ARP_NO 回写状态分组（两边都无/单头有号表无/表有单头无号/不一致）③缺口清单+CROSS APPLY 子表合计（AMT 含税、未税=AMT−TAX）④金额口径对照（AMTN/AMTN_NET/TAX/AMT 各候选公式的一致数，限定税额>0 与外币子集）。坑见 §10.36~40 <!-- patch:v2.0:sec12 -->
-- **销货立账补录**（`snippets/销货立账补录.sql`，2026-12-24 已执行，补 1010 行）：Step1 `#补`：`SGN`（SB=−1/其余 1）×`RMB`（CUR_ID 空=1）两个开关算 AMT/AMTN/TAX/AMTN_NET，BIL_DD=`COALESCE(ARP_DD,PS_DD)`，筛选 `PS_ID IN('SA','SB') AND ARP_NO<>'' AND NOT EXISTS(MF_ARP.ARP_NO)` → Step2 核对锚点（SA 1001/SB 9、SB仍为正=0、外币且有税额=0、原币合计 23,121,117.28、外币折算差额 8,790,110.19）→ Step3 TRAN 内 INSERT 26 列（ARP_ID '1'/OPN_ID '2'/BAT_NO ''/REM 英文标记，其余未用列走 NULL）→ Step4 三道核对（应补=实补、逐行 0 差异、SA 5853/SB 88）→ Step5 仍缺数=0 + ERP 应收管理抽查 SA/外币 SA/SB 各一张；回滚 `DELETE … WHERE REM LIKE 'MANUAL REBUILD 2026-12-24%'`
 
 ## 12. 已验证可用的工具脚本（完整SQL见仓库 snippets/ 目录）
 - **重复特性编码排查**：同一货品同一档案下描述重复→列出所有重复编码→按清单位置切片匹配 Prdt1 完整组合→显示各编码库存及换码目标组合。关键点：段位置=(段序-1)*2+1 取2位；"有库存"用 `HAVING SUM(qty)<>0`（§10.21）；保留码与删除码需人工决定
@@ -289,6 +286,8 @@
 - **销货单(SA)未结案全字段报表**（已产出静态版，建议入库 `snippets/`）：开头 13 个手写列（业务名称-SALM.NAME / 任务单号-MF_PSS_Z.CU_SO_NO / 单号 / 特性 / 特性描述 / 数量 / 货品代号 / 货品名称 / 仓库 / 出库单号-a.OS_NO / 受订单号-b.OS_NO / 是否结案 / 品名-PRDT.NAME）+ 生成列；筛选 `PS_ID='SA' AND PS_DD∈2026 AND CLS_ID IS NULL AND CHK_MAN IS NULL`。
 - **库存说明四态列**：`COUNT(*) OVER (PARTITION BY prd_no,prd_mark,wh)`=1→"单条"否则"合计"；`SUM(qty) OVER (同 PARTITION) < ISNULL(f.qty,0)`→"不够库存"否则"够库存"（PRDT1 先按三键聚合，§10.32）。
 - **参与合计的单号及数量**：相关子查询 `STUFF(… FOR XML PATH(''),TYPE).value('.','nvarchar(max)')` 按同键捞单号、`GROUP BY PS_NO` 合并同单多行，拼 `SA2026001(5)，SA2026007(7)`；**子查询 WHERE 是主查询条件的副本，改筛选必须同步改**（2017+ 可用 STRING_AGG WITHIN GROUP）。
+- **销货单应收缺口排查四步**（2026-12-24 验证）：①MF_ARP 一单几行（`COUNT(*)` vs `COUNT(DISTINCT BIL_NO)`）②按 ZHANG_ID×ARP_NO 回写状态分组（两边都无/单头有号表无/表有单头无号/不一致）③缺口清单+CROSS APPLY 子表合计（AMT 含税、未税=AMT−TAX）④金额口径对照（AMTN/AMTN_NET/TAX/AMT 各候选公式的一致数，限定税额>0 与外币子集）。坑见 §10.40~43 <!-- patch:v2.3:sec12 -->
+- **销货立账补录**（`snippets/销货立账补录.sql`，2026-12-24 已执行，补 1010 行）：Step1 `#补`：`SGN`（SB=−1/其余 1）×`RMB`（CUR_ID 空=1）两个开关算 AMT/AMTN/TAX/AMTN_NET，BIL_DD=`COALESCE(ARP_DD,PS_DD)`，筛选 `PS_ID IN('SA','SB') AND ARP_NO<>'' AND NOT EXISTS(MF_ARP.ARP_NO)` → Step2 核对锚点（SA 1001/SB 9、SB仍为正=0、外币且有税额=0、原币合计 23,121,117.28、外币折算差额 8,790,110.19）→ Step3 TRAN 内 INSERT 26 列（ARP_ID '1'/OPN_ID '2'/BAT_NO ''/REM 英文标记，其余未用列走 NULL）→ Step4 三道核对（应补=实补、逐行 0 差异、SA 5853/SB 88）→ Step5 仍缺数=0 + ERP 应收管理抽查 SA/外币 SA/SB 各一张；回滚 `DELETE … WHERE REM LIKE 'MANUAL REBUILD 2026-12-24%'`
 - **生产通知单报废/返工拆分**（2026-12-28 验证，建议入库 `snippets/生产日报报废返工拆分.sql`）：`MF_TZ` LEFT JOIN `ZC_NO`/`DEPT`/`TF_WR`/`MF_WR`/`SALM`，不取字段的 `TF_TZ`、`TZERR` 注释掉保留关系；`OUTER APPLY (SELECT SUM(H.QTY) FROM TZERR H JOIN MY_WH W ON W.WH=H.WH2 WHERE H.TR_NO=D.TR_NO AND H.PRC_ID IN ('1','2') AND W.INVALID='T')` 得报废数量，返工数量 = `D.QTY_LOST − 报废数量`；汇总版先把 TZERR 按 TR_NO 去重合计再 JOIN。对账查询：逐张异常单列出 PRC_ID/WH2/INVALID 与判定结果 <!-- patch:v2.2:sec12 -->
 
 ## 13. 产品型号资料（来源：产品型号配件表（26年1月）.xlsx，建议放仓库 docs/；特性添加时的材质/颜色写法以此为准）
@@ -308,7 +307,8 @@
 - v1.7：**SunSystem..DICT_TAB/DICT_FLD 官方数据字典**入库(§2，表名带.DB后缀，含查询模板)；Prdt1 qty=0 行→"有库存"须看数量(§10.22)；§12 工具脚本索引
 - v1.8：更正"沙发族 MOB"误标→组合档案 MOB(a1/a5/a11/a6)对应**纯数字成品编码**；特性添加模板(7脚本/3参数/先查后更新/三处同步)入库 §12；fnget_mark_value_prd_no；重复编码批量删除+核对清单入库 §12；新增 §13 产品型号资料(配件表/包装/纸箱/实验椅)；章节重排：12=工具脚本、13=产品资料、14=变更记录<!-- patch:v1.9:sec14 -->
 - v1.9：**中文列名规范**入库（§9.1）；§10.23~36 新坑（字典`[√]`截断别名、.DB 静默回退、REPLACE 括号、动态SQL行号分流、`--`注释吃JOIN、varchar截断、PS_ID串单、PRDT1三键、特性值定长串、UDF性能、nvarchar返回值）；GetPrdtMarkDSC 源码解读入库（§5）；PS_ID 六单别实查、OS_NO 口径验证（§2）；§12 生成器+销货单报表+库存说明+参与合计单号
-- v2.0：**应收体系入库**（§2：MF_ARP 结构 / BIL_ID=来源单别 / 一单一行 / AR·AP 单号规则、MF_PSS↔MF_ARP 关联与 ARP_NO·ARP_DD 回写、立帐栏位 ZHANG_ID/CHK_FULL_PAY/付款条件、TF_PSS.AMT 含税口径）；2026-12-24 应收缺口事件（AR260102001～AR260319017 丢失→手工重建 1010 行）；§10.36~44（LEFT JOIN 退化、聚合套子查询、0=0 假一致、关联键先核实、同义列名、含税口径、SELECT * 列序、补录固定动作）；§12 缺口排查四步 + 销货立账补录脚本；v1.9 遗留在 §2.3 之后的 4 行表格归位到 §2 表 <!-- patch:v2.0:sec14 -->
+- v2.0：**应收体系入库**（§2：MF_ARP 结构 / BIL_ID=来源单别 / 一单一行 / AR·AP 单号规则、MF_PSS↔MF_ARP 关联与 ARP_NO·ARP_DD 回写、立帐栏位 ZHANG_ID/CHK_FULL_PAY/付款条件、TF_PSS.AMT 含税口径）；2026-12-24 应收缺口事件（AR260102001～AR260319017 丢失→手工重建 1010 行）；§10.40~47（LEFT JOIN 退化、聚合套子查询、0=0 假一致、关联键先核实、同义列名、含税口径、SELECT * 列序、补录固定动作）；§12 缺口排查四步 + 销货立账补录脚本；v1.9 遗留在 §2.3 之后的 4 行表格归位到 §2 表 <!-- patch:v2.0:sec14 -->
 - v2.1：按 46 条审校意见修订——§2.1 补 SD=销货折让（MF_PSS 共 6 单别）、TD 顺序、JH 计划生产单；§2 新增 _Z 扩展字段表（cu_so_no=生产任务单号），MF_PSS OS_NO 口径加 PS_ID='SA' 前提、OS_ID 同名不同义、MF_POS/TF_POS 都有 OS_ID；§3 结案字段按表不同（close_id/CLS_ID/CLOSE_ID）；§4.2/§5 明确 zzl_fn_parse_pmark_value 目标档案须存在于清单、三层描述只在一层命中、PRD_MARK 逻辑定长物理可短、GetPrdtMarkDSC 需 MOB_ID+IDX1；§4.5/§10.15 "采购空/托工有值"改为历史现象 + _Z 开关；§4.6 缺则补建；§6 禁用触发器标注旧版；§8 受订已出、107 上级仓=0000、虚拟仓有库存正常、PU 车间两编码；§10 编号去重重排（原重复 24/25/26→27/28/29，其后顺延；**历史记录中的 §10.x 编号以本版为准**）、like '%B%' 不误伤成品、NUMBER 尾缀 _001、DSC1-only 说明；§12 PU→S1/S2/S1S2、⟕ 改标准写法；§13 SJ-SY06、实验椅 11 编码、型号表旧版；结构：去掉包裹全文的 ``` 围栏、合并被硬换行截断的行、§2 表格 4 行与 §5 GetPrdtMarkDSC 行归位 <!-- patch:v2.1:sec14 -->
-- v2.2：**生产通知单/日报/异常单体系入库**（§2：MF_TZ/TF_TZ、MF_WR/TF_WR、TZERR 结构与关键字段，TZERR.WH2=入库仓库，MY_WH.INVALID=废品仓否）；§8 生产日报口径（生产量=QTY_FIN、不合格量=QTY_LOST 含报废+返工、报废判定、返工=不合格−报废）；§10.45~48（不取字段的表注释不删、LEFT JOIN 明细翻倍、不合格量≠报废量、WH2/MY_WH 列名）；§12 报废/返工拆分脚本 <!-- patch:v2.2:sec14 -->
+- v2.2：**生产通知单/日报/异常单体系入库**（§2：MF_TZ/TF_TZ、MF_WR/TF_WR、TZERR 结构与关键字段，TZERR.WH2=入库仓库，MY_WH.INVALID=废品仓否）；§8 生产日报口径（生产量=QTY_FIN、不合格量=QTY_LOST 含报废+返工、报废判定、返工=不合格−报废）；§10.50~53（不取字段的表注释不删、LEFT JOIN 明细翻倍、不合格量≠报废量、WH2/MY_WH 列名）；§12 报废/返工拆分脚本 <!-- patch:v2.2:sec14 -->
 
+- v2.3：**结构修复**——v2.0/v2.1 补丁的定位缺陷（insert_before_section 把内容插到本节标题之前=上一节末尾），导致 §10 的 10 条坑落在 §9.1 末尾、§12 的 2 条脚本落在 §11 末尾；已移回并连续重编 §10=1~53（v2.0 八条 40~47、v2.1 两条 48~49、v2.2 四条 50~53）；修正 §4.7 表头粘连、`<NULL>` 被 HTML 解析吞掉、§10.x 引用（§2 的 §10.30→29、§10.36~44→40~47、§10.45~48→50~53）。预览“43 之后不显示”的根因=列表重编号+上述错位，非内容丢失 <!-- patch:v2.3:sec14 -->
