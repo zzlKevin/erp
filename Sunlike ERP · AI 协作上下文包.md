@@ -1,4 +1,4 @@
-# Sunlike ERP · AI 协作上下文包 v2.3
+# Sunlike ERP · AI 协作上下文包 v2.4
 > 环境：天心 Sunlike2004 ERP / SQL Server / 库 DB_003。
 > 回答前先读完；与现场数据冲突时以现场为准，但必须指出冲突点。
 > **检索不到上下文包正文时，先说明"读不到 §x"并请用户贴原文，禁止用外部文档/通用知识补位后下结论**；
@@ -35,11 +35,14 @@
 | 销货明细金额口径 ★ | TF_PSS | 税额列名=**TAX**（无 TAX_MNY）；**AMT=含税金额**（应税内含存法，TAX 为倒算的内含税额），未税=AMT−TAX，**`AMT+TAX` 是错的（多算 10%~13%）**；AMTN 列实查为空、不可用。验证：MF_ARP.AMTN_NET×(1+税率)=AMTN 对 10%/13%/4.5% 整除成立；汇总按 `PS_NO+PS_ID`（§10.29） |
 | 2026-12-24 应收缺口事件 | MF_ARP / MF_ARP_BAK_20261224 | ARP_NO **AR260102001～AR260319017**（2026-01-02～03-19 立帐：SA 1001 + SB 9 张，本位币含税 SA 31,873,650.30 / SB −37,577.17；其中外币 79、零金额 154）整段丢失——单号仍回写在 MF_PSS.ARP_NO、无冲销记录、CHK_FULL_PAY 全空、库内 TF_PSS_ARP/TF_GK_ARP/TF_CLS 无可恢复源 → 已按 §12 脚本手工重建（REM='MANUAL REBUILD 2026-12-24: …'），补后 SA 5853 / SB 88 行；备份表 MF_ARP_BAK_20261224（丢失后基线，不含该段）。另：MF_ARP 中 SA 最早 BIL_DD=2025-03-21、SB 2025-10-28 → 更早销货单无应收记录，去向待查（归档/清档？）；系统会为零金额单生成应收（SA 零金额行 809）→ 161 张“已审核·零金额·ARP_NO 空”的 SA 属从未立帐，低优先级 |
 | 计划生产单 <!-- patch:v2.1:sec2 --> | MF_JH/TF_JH | **JH=计划生产单**：企业按产能/预测（也可按客户订单）制定的生产计划，与 MRP 独立；TF_MP1 中 SO_NO 含 'JH' 的需求行由 A1_12 从 TF_JH 取父货品特性（§6） |
-| 表头扩展字段表 ★ | MF_xx_Z（MF_PSS_Z / MF_POS_Z / MF_TW_Z / MF_MO_Z…） | 单据表头的**扩展字段表**（自定义字段），按单号与表头关联（MF_PSS_Z 按 PS_NO；MF_POS_Z 实查列：OS_ID/OS_NO/cu_so_no/cu_so_mc/cu_so_name/item_name/SO_MARK/CU_SO_MO/dzpay_typeid/xmmc/cd/azfs/cs/hmp/xmp/pwt/zws/KHLY/DW/SFX/AFTER_NO/XKH/ZBQ/FPLX）；字段定义用 `select * from FACE_FLD` 阅读。⚠️ **所有扩展表的 cu_so_no 都是生产任务单号**（第三方系统单号，≠mo_no），是报表/查询高频字段。开关：MF_TW_Z.u_mark='T'（托工单不自动更新特性）、MF_MO_Z.mark_y='T'（制令单不自动更新特性）→ 触发器读到即跳过，特性可能被人手改错（§4.5） |
+| 表头扩展字段表 ★ | MF_xx_Z（MF_PSS_Z / MF_POS_Z / MF_TW_Z / MF_MO_Z…） | 单据表头的**扩展字段表**（自定义字段），按单号与表头关联（MF_PSS_Z 按 PS_NO；MF_POS_Z 实查列：OS_ID/OS_NO/cu_so_no/cu_so_mc/cu_so_name/item_name/SO_MARK/CU_SO_MO/dzpay_typeid/xmmc/cd/azfs/cs/hmp/xmp/pwt/zws/KHLY/DW/SFX/AFTER_NO/XKH/ZBQ/FPLX）；字段定义用 `select * from FACE_FLD where table_name = '表名'` 阅读。⚠️ **所有扩展表的 cu_so_no 都是生产任务单号**（第三方系统单号，≠mo_no），是报表/查询高频字段。开关：MF_TW_Z.u_mark='T'（托工单不自动更新特性）、MF_MO_Z.mark_y='T'（制令单不自动更新特性）→ 触发器读到即跳过，特性可能被人手改错（§4.5） |
 | 生产通知单 ★ <!-- patch:v2.2:sec2 --> | MF_TZ/TF_TZ | MF_TZ（程序代号 MRPTZ）**一制程一行**：TZ_NO 通知单号、TZ_DD 日期、MO_NO 制令单号、MRP_NO 成品货号、PRD_MARK 特性、UNIT、**ZC_NO 制程代号**（→ZC_NO 档案取工序名）、ZC_ITM 加工顺序、ZC_NO_UP/ZC_NO_DN 承上/转下制程、**DEP=机台**（不是部门）、BIL_ID/BIL_NO 来源（通常 MO+制令单号）、SO_NO、QTY 应生产量、**QTY_FIN 产出量**、**QTY_LOST 损耗量**、QTY_PRC 在制量、QTY_CHK 合格量、QTY_MV 转移量、QTY_RK 已入库量、QTY_ML 已领料成品数、CLOSE_ID 结案否、**TR_NO 异常单号**、CHK_ID 需检验、MV_ID 需转移。TF_TZ 为通知单身料明细（PRD_NO/WH/QTY_RSV 应发/QTY_RTN 已领），与日报无关 |
 | 生产日报表 ★ | MF_WR/TF_WR | 程序代号 MRPEG。MF_WR 表头：WR_NO、WR_DD 生产日报日期、DEP 机台、GRP_ID 班别、USR_NO 经办、USR 制单、CHK_MAN 审核、CANCEL_ID。TF_WR 表身**一行=一张通知单的一次报工**（WR_NO+ITM）：TZ_NO 通知单号、MO_NO、ZC_NO 制程、PRD_NO/PRD_MARK、UNIT、**QTY 应生产量、QTY_FIN 生产量、QTY_LOST 不合格量（=报废+返工，§8）**、QTY_PASS/QTY_NOTPASS 制程合格/不合格量、QTY_TIME_CNT 有效机时、TIME_USED 耗用工时、USR_NO 经办人（合格量可按不同经办人拆成多行）、**TR_NO 异常通知单号**、TZ_NO2 转移至单据、SCM_USR 确认人、REM 备注。⚠️ 一张通知单可对应**多行**日报 → 统计必须 GROUP BY TZ_NO，直接 JOIN 不汇总会重复计数 |
 | 异常通知单 ★ | TZERR | 程序代号 MRPTR（无 MF_/TF_ 前缀，单表）。TR_NO 异常单号、TR_DD 日期、TZ_NO 生产通知单号、MO_NO、ZC_NO、MRP_NO/PRD_MARK、**QTY 异常数量（=不合格量）**、SPC_NO 异常原因、PRC_AD 建议处理、**PRC_ID 处理方式（1 强制入库 / 2 报废入库 / 3 重开工序工单 / 4 重开生产子工单 / 5 PASS / 6 重开委外子工单）**、**PRC_ID2 报废/强制缴库处理选择**、BIL_BUILD/BIL_BUILD2 产生的单据一/二（回写）、**WH2 入库仓库**（⚠️ 不是 WH 列）、PRD_NO2/PRD_MARK2/BAT_NO2 入库货品信息、CLOSE_ID 处理否、USR_NO/USR/CHK_MAN、BIL_ID/BIL_NO 来源。与日报的关联：`TF_WR.TR_NO = TZERR.TR_NO`（日报"异常单号"栏） |
 | 仓库主档补充 | MY_WH | **INVALID=废品仓否（'T' 报废仓 / 'F' 或 NULL 否）**；官方接口文档称仓库表为 MF_WH，**本库实际为 MY_WH**（WH+NAME+UP_WH+INVALID+STOP_DD）。§8 仓库角色中的 6 不良品 / 7 报废是否报废仓以 INVALID 实查为准 |
+| BOM 表头 | MF_BOM | BOM_NO（=母件代号+'->'+版本，**无 MRP_NO 列**）；PRD_NO 母件代号 / PRD_MARK 货品特征 / NAME 母件名称；**PF_NO 版本——正式账套实查 170 个表头全 NULL，版本号实际在 BOM_NO 的 '->' 后缀（§10.38）**；WH_NO 仓号（→MY_WH.WH）；UNIT/QTY 单位/数量；VALID_DD/END_DD 生效日期/截止日期；CHK_MAN 审核注记；SPC 成品规格；CANCEL_ID 作废（查询加 ISNULL(CANCEL_ID,'')=''）；MOB_ID；REM 备注 |
+| BOM 表身 | TF_BOM | BOM_NO+ITM 项次；PRD_NO 子件代号 / PRD_MARK 货品特征 / NAME 子件名称；ID_NO 节点号（多阶展开优先用 SP_LOCATEBOM_NO 族，§5.1）；WH_NO 仓号；UNIT/QTY/QTY_BAS 单位/数量/基数；LOS_RTO 损耗率（**无 QTY_LOST 列**：损耗量=QTY×LOS_RTO，单位标准用量=QTY/QTY_BAS/MF_BOM.QTY）；TW_ID 是否托外；ZC_NO 制程号码；END_DD 终止有效日；REM 摘要。**正式账套实查：820 系列 C 级白胚 170 个表头全部无表身（§10.39）** |
+| BOM 表头扩展 | MF_BOM_Z | 按 BOM_NO 关联、一对一（实查命中 1796/1796；全表 50,256 行）；在用字段 PRD_DSC_BM 产品描述 / bom_need 产品分析需要 / MO_ML 领料缴库（F_qty 脚数量、h_qty 扶手数量、F_PRICE A脚单价、H_PRICE A扶手单价基本未用）；**`_Z` 表不在 DICT_FLD，字段定义用 `select * from FACE_FLD where table_name = 'MF_BOM_Z'`（§10.41）** |
 
 ### 2.1 单据ID对照表（★多单据共用一表，查询/统计必须带单据ID过滤）
 - 各表"本单据ID"字段名**互不相同**：MF_POS→**OS_ID**(PO采购/SO受订/SR受订退回)；MF_PSS→**PS_ID**(PC进货/PB进货退回/PD进货折让/SA销货/SB销货退回/SD销货折让，共 6 种)；MF_ML→**MLID**(ML生产领料/M2生产退料/M3生产补料/M4托工领料/M5托工退料/M6托工补料)；MF_IJ→**IJ_ID**(IJ库存调整/XA生产领料调整/XB非生产领料/XC成品缴库调整/XD生产退料调整/XE非生产退料/XF报废入废品仓/XJ库存报废)；MF_SQD→WS报废申请/SW非生产领料申请/WX非生产退料申请；MF_CK→CK出库/KB出库退回
@@ -207,6 +210,8 @@
 - 函数/计算列按主来源字段命名：`dbo.GetPrdtMarkDSC(b.PRD_NO,b.PRD_MARK) AS [特性描述-TF_PSS.PRD_MARK]`（**不要 CAST 成 varchar**，见 §10.35）；无单一来源的合成列直接用中文描述（`[库存说明]`、`[参与合计的单号及数量]`）。
 - `*` 不能起别名 → 全字段报表必须**逐列枚举**：`sys.columns`+`sys.tables` 生成别名清单，动态 SQL 拼好后 `SELECT @sql` 另存为**静态版**；之后改报表只动"开头手写列"与"结尾 FROM/WHERE"两处，中间列清单不碰（生成器见 §12）。
 - 动态 SQL 规矩：中文字面量一律 `N'...'`；**生成的 SQL 内不写 `--` 注释**（§10.27）；别名手工拼 `'['+…+']'`，**不要用 QUOTENAME 拼别名**（输入 >128 字符返回 NULL 且不报错→整段 @cols 变 NULL）；超长中文名先 `LEFT(…,100)`。
+- **同一张表用两次**（母件/子件各 JOIN 一次 PRDT、母件仓/发料仓各 JOIN 一次 MY_WH）：第二个别名在字段名后加 `_1`——`[名称-PRDT.NAME_1]`、`[仓库名称-MY_WH.NAME_1]`；不加则结果集重名、Excel 导出会被改名。档案表 NOTE 过于泛化（MY_WH.NAME=名称）时中文用带语义的"仓库名称"；**NOTE 含连续空格**（PRDT.KND 实查='大   类'）先压缩空白再拼别名。（暂定规则，2026-12-29 白胚 BOM 导出采用）
+- **自定义扩展表 `_Z` 不在字典**：中文取 `FACE_FLD.REM_GB`，格式不变，如 `[产品描述-MF_BOM_Z.PRD_DSC_BM]`；函数列统一命名 `[特性描述-表.PRD_MARK]`，表头/表身各一列，靠 `-MF_BOM.`/`-TF_BOM.` 区分；BOM 版本列从 BOM_NO 拆出，挂 `[版本-MF_BOM.BOM_NO]`（§10.38）
 
 ## 10. 已知坑清单
 1. sum(qty-qty_rtn) 任一侧 NULL→整体 NULL→被兜成0，**每项单独 isnull**
@@ -268,6 +273,14 @@
 51. **LEFT JOIN 明细表即使不取字段也会翻倍**：一张通知单对应多行 TF_TZ/TZERR 时，每行日报明细被复制多份 → 合计虚增；要么注释掉，要么先按关联键 `GROUP BY` 成派生表再 JOIN
 52. **日报"不合格量"≠报废量**：`TF_WR.QTY_LOST` 含报废+返工，统计报废必须走 `TZERR.PRC_ID IN ('1','2')` + `MY_WH.INVALID='T'`，返工 = 不合格 − 报废；`QTY_NOTPASS`（制程不合格量）是另一字段，不要拿它当"不合格量"
 53. **TZERR 的仓库列是 WH2（入库仓库），不是 WH**；仓库主档在本库叫 MY_WH（官方文档写 MF_WH）；报废仓旗标 = `MY_WH.INVALID='T'`
+37. **BOM 表无 MRP_NO 列**：MF_BOM/TF_BOM 的母件、子件代号列都是 PRD_NO（字典：MF_BOM.PRD_NO=母件代号、NAME=母件名称、PF_NO=版本、WH_NO=仓号、CHK_MAN=审核注记、SPC=成品规格；TF_BOM.PRD_NO=子件代号、ID_NO=节点号、ZC_NO=制程号码、TW_ID=是否托外、END_DD=终止有效日）。"mrp_no 含 C"类需求落在 `PRD_NO LIKE '%C%'`；MRP_NO 只在 TF_MP1（成品代号）/MF_TW（父货品）等表。结构见 §2
+38. **PF_NO（版本）实查全空，版本号在 BOM_NO 的 `->` 后缀**（正式账套 170 个表头 PF_NO 全 NULL，如 `122C010001->01`…`->32`）：取法 `CASE WHEN CHARINDEX('->',BOM_NO)>0 THEN SUBSTRING(BOM_NO,CHARINDEX('->',BOM_NO)+2,20) ELSE ISNULL(PF_NO,'') END`。多版本 BOM 的名称/母件特性/生效截止日/审核人完全相同 → 哪个版本在用不能靠字段判断，需业务确认或反查制令单引用（TF_MO.ID_NO 配方号、TF_MP3.BOM_NO）
+39. **正式账套 BOM 只有表头没有表身（限 820 系列 C 级白胚）**：`NAME LIKE '%820%' AND PRD_NO LIKE '%C%'` 命中 84 张白胚，75 张有 BOM、共 170 个表头（70 张×1 + 114C010004/005 各 2 + 122C010001/011001/012001 各 32），TF_BOM 按 BOM_NO 关联 0 行（规模查询 0/0/0，空壳查询把 170 个表头全列出）；9 张未建 BOM（含作废也为空：111C010037/38、113C010029~033、115C010010、122C010003）。⚠️ **全表 COUNT(*) 未跑，不能写成"TF_BOM 全表为空"**——§12 特性模板曾在 DB_003 用 `PATINDEX('%'+品号+'%',TF_BOM.BOM_NO)` 找 BOM 上下层、§6 的 trg_tf_bom_wh103 针对 '%B%' 货品，说明其他账套/货品层级的 TF_BOM 有数据。导出模板的表身列直接写 `d.字段 AS [中文名-TF_BOM.字段]`（LEFT JOIN），不写 CAST(NULL) 占位——有数据后零改动
+40. **MF_BOM.PRD_NO 与 BOM_NO 前缀不保证一致**：114C010004/005 各挂 2 个表头，其中一个 BOM_NO 是别人的货号（PRD_NO=114C010004 ↔ BOM_NO=114C011004->01）→ 统计母件按 PRD_NO、展示按 BOM_NO，别用 BOM_NO 前缀反推母件
+41. **自定义扩展表 `_Z` 不在 SunSystem..DICT_FLD**：字段定义用 `select * from FACE_FLD where table_name = '表名'`（如 'MF_BOM_Z'），看 FLD_NAME / FLD_TYPE（A=字符 I=整数 $=金额）/ FLD_LEN / REM_GB（简体中文名，REM_TW 繁体）/ FLD_DEFAULT / FLD_NOTNULL；别名中文直接取 REM_GB，仍按 `[中文名-表名.字段]`。MF_BOM_Z 实查：BOM_NO 一对一（命中 1796/1796）、全表 50,256 行；在用字段 PRD_DSC_BM 产品描述（非空 50,235）/ bom_need 产品分析需要 / MO_ML 领料缴库；F_qty/h_qty/F_PRICE/H_PRICE 基本未用
+42. **字典查询完整写法 + NOTE 清洗**：`FROM SunSystem..DICT_FLD f WHERE f.FLD_NAME=c.name AND f.TAB_NAME=t.name+'.DB'`（§2、§10.24），中文名在 NOTE；**NOTE 可能含连续空格**（PRDT.KND 实查='大   类'）→ 拼别名前 REPLACE 压缩空白；同一张表用两次时第二个别名加 `_1`（`[名称-PRDT.NAME_1]`），否则结果集重名、Excel 导出被改名（§9.1）
+43. **BOM 表头、表身都有 PRD_MARK（货品特征）**：两处都要配 `dbo.GetPrdtMarkDSC(…)` 的 `[特性描述-…]` 列；函数列不 CAST（§10.36），明细量大时先按 (PRD_NO,PRD_MARK) 去重预计算再 JOIN（§10.35）
+44. **流程复盘（2026-12-29 白胚 BOM 导出）**：① 没拿到全量数据就把估算当结论（先说"66 张白胚/10 张无 BOM"，实查 84/9；后又把 170 个表头写成 163）→ 数量只报查询结果；② 交付物先写再对照标准，列名用了自拟中文（`[白胚货品代号]`）被指出不符合 §9.1 后整版返工 → **写 SQL 前先读 §9**；③ 表身用 CAST(NULL) 占位是把现状写死，用户指出有数据后要重写 → 占位只保列名、取值走真实字段；④ 长脚本一次性输出两次中途乱码只能作废 → 长代码拆段输出、出现乱码立即停止不续写；⑤ 诊断查询的过滤条件与正式查询不一致（Z3 写宽成 `LIKE '11%C%'`，命中 1796 而非 170）→ 诊断 SQL 复用正式 SQL 的 WHERE；⑥ 用户说"好像只有表头"就当成全表结论 → 范围结论与全表结论分开写，缺的 COUNT(*) 标"未查"
 ## 11. 提问模板
 目标 + 引用章节号（如"特性见§4、函数见§5"）+ 相关行现场数据/报错原文 + 约束（能否改触发器/动历史数据）
 
@@ -289,6 +302,7 @@
 - **销货单应收缺口排查四步**（2026-12-24 验证）：①MF_ARP 一单几行（`COUNT(*)` vs `COUNT(DISTINCT BIL_NO)`）②按 ZHANG_ID×ARP_NO 回写状态分组（两边都无/单头有号表无/表有单头无号/不一致）③缺口清单+CROSS APPLY 子表合计（AMT 含税、未税=AMT−TAX）④金额口径对照（AMTN/AMTN_NET/TAX/AMT 各候选公式的一致数，限定税额>0 与外币子集）。坑见 §10.40~43 <!-- patch:v2.3:sec12 -->
 - **销货立账补录**（`snippets/销货立账补录.sql`，2026-12-24 已执行，补 1010 行）：Step1 `#补`：`SGN`（SB=−1/其余 1）×`RMB`（CUR_ID 空=1）两个开关算 AMT/AMTN/TAX/AMTN_NET，BIL_DD=`COALESCE(ARP_DD,PS_DD)`，筛选 `PS_ID IN('SA','SB') AND ARP_NO<>'' AND NOT EXISTS(MF_ARP.ARP_NO)` → Step2 核对锚点（SA 1001/SB 9、SB仍为正=0、外币且有税额=0、原币合计 23,121,117.28、外币折算差额 8,790,110.19）→ Step3 TRAN 内 INSERT 26 列（ARP_ID '1'/OPN_ID '2'/BAT_NO ''/REM 英文标记，其余未用列走 NULL）→ Step4 三道核对（应补=实补、逐行 0 差异、SA 5853/SB 88）→ Step5 仍缺数=0 + ERP 应收管理抽查 SA/外币 SA/SB 各一张；回滚 `DELETE … WHERE REM LIKE 'MANUAL REBUILD 2026-12-24%'`
 - **生产通知单报废/返工拆分**（2026-12-28 验证，建议入库 `snippets/生产日报报废返工拆分.sql`）：`MF_TZ` LEFT JOIN `ZC_NO`/`DEPT`/`TF_WR`/`MF_WR`/`SALM`，不取字段的 `TF_TZ`、`TZERR` 注释掉保留关系；`OUTER APPLY (SELECT SUM(H.QTY) FROM TZERR H JOIN MY_WH W ON W.WH=H.WH2 WHERE H.TR_NO=D.TR_NO AND H.PRC_ID IN ('1','2') AND W.INVALID='T')` 得报废数量，返工数量 = `D.QTY_LOST − 报废数量`；汇总版先把 TZERR 按 TR_NO 去重合计再 JOIN。对账查询：逐张异常单列出 PRC_ID/WH2/INVALID 与判定结果 <!-- patch:v2.2:sec12 -->
+- **白胚 BOM 导出（表头+扩展字段+表身列保留）**（2026-12-29 正式账套验证，建议入库 `snippets/白胚BOM导出.sql`）：`PRDT pm`（NAME LIKE '%820%' AND PRD_NO LIKE '%C%'）→ `JOIN MF_BOM h`（PRD_NO；ISNULL(CANCEL_ID,'')=''）→ `LEFT JOIN MY_WH pw / MF_BOM_Z z（BOM_NO）/ TF_BOM d（BOM_NO）/ PRDT pc / MY_WH cw`；列名按 §9.1（字典 NOTE，同表两次 `_1`），版本列取 BOM_NO 后缀（§10.38），表头+表身各带 货品特征+特性描述；表身当前无数据 → 每个 BOM 1 行、表身列为空，有数据自动展开；9 张未建 BOM 的白胚默认不出现，要列出把 `JOIN MF_BOM` 改 `LEFT JOIN`；做 ERP 报表时去掉 `--`、`/* */` 注释（§10.28），筛选改 `:参数名!描述`（§9）
 
 ## 13. 产品型号资料（来源：产品型号配件表（26年1月）.xlsx，建议放仓库 docs/；特性添加时的材质/颜色写法以此为准）
 - 型号表为 26 年 1 月旧版，新型号（如 9066FS）以实际为准。5 个 sheet：**主**=型号→配件构成；**包装**=型号→包装方式；**实验椅**=编码→配置；**纸箱规格表**=型号→纸箱规格/纸质；**9066系列产品**=配置表
@@ -312,3 +326,4 @@
 - v2.2：**生产通知单/日报/异常单体系入库**（§2：MF_TZ/TF_TZ、MF_WR/TF_WR、TZERR 结构与关键字段，TZERR.WH2=入库仓库，MY_WH.INVALID=废品仓否）；§8 生产日报口径（生产量=QTY_FIN、不合格量=QTY_LOST 含报废+返工、报废判定、返工=不合格−报废）；§10.50~53（不取字段的表注释不删、LEFT JOIN 明细翻倍、不合格量≠报废量、WH2/MY_WH 列名）；§12 报废/返工拆分脚本 <!-- patch:v2.2:sec14 -->
 
 - v2.3：**结构修复**——v2.0/v2.1 补丁的定位缺陷（insert_before_section 把内容插到本节标题之前=上一节末尾），导致 §10 的 10 条坑落在 §9.1 末尾、§12 的 2 条脚本落在 §11 末尾；已移回并连续重编 §10=1~53（v2.0 八条 40~47、v2.1 两条 48~49、v2.2 四条 50~53）；修正 §4.7 表头粘连、`<NULL>` 被 HTML 解析吞掉、§10.x 引用（§2 的 §10.30→29、§10.36~44→40~47、§10.45~48→50~53）。预览“43 之后不显示”的根因=列表重编号+上述错位，非内容丢失 <!-- patch:v2.3:sec14 -->
+- v2.4：**BOM 体系入库**（§2：MF_BOM/TF_BOM/MF_BOM_Z 结构、BOM 无 MRP_NO、PF_NO 实查全空→版本在 BOM_NO 的 '->' 后缀、WH_NO→MY_WH、820 系列 C 级白胚 170 个表头无表身）；§9.1 补充（同表两次加 `_1`、`_Z` 表中文取 FACE_FLD.REM_GB、NOTE 空格清洗）；§10.37~44（BOM 7 条 + 流程复盘）；§12 白胚 BOM 导出模板；**字典统一写 `SunSystem..DICT_FLD` 且 TAB_NAME 带 `.DB`，自定义字段定义统一写 `select * from FACE_FLD where table_name = '表名'`**
